@@ -2,23 +2,24 @@
 
 **Total freedom. No guesswork.**
 
-> **Project status (2026-06-13): paused / handover.** The harness works end-to-end with a capable model — verified live: Opus 4.1 drove a full Tauri build to shippable installers. The open problem is whether a *local* model can drive it on complex agentic tasks; that's unproven, and the most promising local setups (a coder model via `llama-server --jinja`, or devstral) were never fairly tested. See **[HANDOVER.md](HANDOVER.md)** for the honest state, known issues, and the experiment that would settle it.
+> **Project status (2026-12-08): v0.1.14 maintenance review.** The current source includes cold-start retry, broader build-check recognition, provider-gated text-tool parsing, and verified goal completion when project checks exist. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for the current behavior, verification limits, and remaining work.
 
-freecode is a universal AI execution layer built for correctness. It runs any model from any provider and validates its own outputs by default — a consistent, trustworthy interface for AI development, without vendor lock-in or manual verification overhead.
+freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
 REPL + headless. Multi-LLM, multi-tool. Drop-in Claude Code with the Anthropic lock-in removed. Bun runtime.
 
-Your guide is **Bubo** `(◉‿◉)` — the freecode owl, named for the bronze owl Athena built to watch over Perseus. A *built*, watchful companion that checks the path ahead: he verifies before he claims, so a "done" is something he's seen, not something he's guessing. Say `/about` to meet him.
+Your guide is **Bubo** `(◉‿◉)`, the freecode owl. The confidence badge and execution ledger show which checks passed, which tools ran, and which edits remain unverified. Say `/about` to meet him.
 
 ## Quick start
 
 ```bash
-bun install
-bun test                  # full automated test suite
-bun run src/cli.tsx       # launch REPL (mock provider — no API key needed)
+bun install --frozen-lockfile
+bun run typecheck         # TypeScript checks
+bun test --timeout 30000  # full automated test suite
+bun run src/cli.tsx --provider mock  # offline REPL, no API key needed
 ```
 
-First run uses the **Mock provider** so the app works with zero config. Wire a real provider by setting env vars or `.freecode-profile.json` (see below).
+Select `--provider mock` for an offline demo. For real work, configure a provider through onboarding, environment variables, or `.freecode-profile.json`; freecode also remembers the provider, model, and endpoint per working folder. Mock mode is an explicit choice, not the default fallback.
 
 ## Install (another machine)
 
@@ -94,7 +95,7 @@ Key precedence: `CLI --api-key > .freecode-profile.json > vault > env var`.
 
 ## Settings priority
 
-`CLI flags > .freecode-profile.json > env vars > ~/.freecode/settings.json`
+For general settings and model selection: `CLI flags > .freecode-profile.json > env vars > ~/.freecode/settings.json > remembered/default values`. API keys follow the separate precedence above. Provider selection prefers a deliberate flag/profile choice, then a usable explicit provider environment flag, then the remembered provider, then key inference. For local endpoints, the remembered address takes precedence over `*_HOST`; `--base-url` or a project profile still wins.
 
 `settings.json` is JSONC (comments and trailing commas allowed) and hot-reloads on save:
 
@@ -105,7 +106,7 @@ Key precedence: `CLI --api-key > .freecode-profile.json > vault > env var`.
   "permissionMode": "manual",         // manual | auto | bypass
   "webSearchProvider": "duckduckgo",  // duckduckgo | tavily | exa | firecrawl
   "theme": "dark",                    // dark | light
-  "maxTurns": 50,
+  "maxTurns": 0,                    // 0 = uncapped; set a positive turn limit if needed
   "contextThreshold": 0.8,
   "enablePromptCache": true,
   "enableExtendedThinking": false
@@ -134,7 +135,7 @@ freecode is an MCP (Model Context Protocol) client. Declare stdio servers under 
 ```
 
 - Tools are namespaced `<server>__<tool>` to avoid collisions.
-- MCP tools always require approval (permission `confirm`) — they're external code.
+- MCP tools use permission `confirm`; the permission engine applies the selected mode and approval grants.
 - A server that fails to start is reported and skipped; the rest keep working.
 - `/mcp` in the REPL lists connected servers and their tools.
 
@@ -196,11 +197,11 @@ Bash has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped sh
 
 ## Permissions
 
-- `manual` — prompt for every non-safe tool
-- `auto` — auto-approve safe tools (`FileRead`, `Glob`, `Grep`, `WebSearch`, `WebFetch`), prompt the rest
+- `manual` — prompt for tool calls unless an approval grant already allows the tool
+- `auto` — auto-approve the engine's safe-tool names: `FileRead`, `Glob`, `Grep`, `WebSearch`, and `WebFetch`; prompt for other tools unless granted
 - `bypass` — no prompts, log only
 
-Denials are remembered per session, so the same call is not re-prompted on retry.
+Denials are remembered per session, so the same call is not re-prompted on retry. Allow-always grants apply per tool; eligible grants persist per project. Web tools declare permission `confirm`, but the engine's name-based safe list still auto-approves them in `auto` mode.
 
 ## Hooks
 
@@ -224,28 +225,41 @@ Run shell commands on lifecycle events via `hooks` in `~/.freecode/settings.json
 - **Stop** runs when a turn finishes.
 - `matcher` is a regex tested against the tool name; omit it to match every tool.
 
-## Verification — earned confidence
+## Verification and confidence
 
-freecode tries not to tell you something works until it has watched it work. After a turn that changes files, it runs the project's checks and **self-corrects** if they fail — so a bug it introduced is caught before it ever claims "done".
+After a turn with successful `FileWrite`/`FileEdit` calls, freecode can run project checks and feed failures back into the agent loop. It attempts the automatic gate at most three times.
 
-- `verifyMode` (settings or `--verify-mode`): `off` · `on` (default) · `strict`.
-  - **on** — after a file change, run *quick* checks (auto-detected `typecheck`/`build`/`lint`, `cargo check`, `go build`) with a visible, **Esc-skippable** status; on failure, feed the output back and retry up to 3 times.
-  - **strict** — same, but uses the *full* checks (including tests) and is stricter about ending red.
-  - **off** — only the manual `/verify`.
-- `/verify` runs the full checks on demand and reports the real result.
-- `verify` (settings, string or array) overrides the auto-detected commands.
+- `verifyMode` (settings or `--verify-mode`): `off`, `on` (default), or `strict`.
+  - **on:** run a detected quick check such as `typecheck`, `build`, `lint`, `cargo check`, or `go build`.
+  - **strict:** run the full detected checks, including tests, or the configured `verify` commands.
+  - **off:** disable the automatic gate. `/verify` remains available in the REPL.
+- `/verify` runs full checks on demand. The `verify` setting (string or array) overrides full-check detection for `/verify`, strict mode, and `/goal`; default quick verification uses its own detected plan.
+- `/goal` runs full checks before accepting `GOAL: DONE` and sends failures into another fix cycle. With no verification command, it labels completion unverified. Goals have no cycle cap by default; set `FREECODE_GOAL_MAX` to a positive number for a cap, or use Esc or `/goal stop` to halt.
+- Agent-run checks also count toward the ledger. Tauri/Cargo builds are recognized; later file-tool edits invalidate earlier agent-run check results, and a failing check takes precedence over a passing sibling.
 
-The point: the slow part (full tests) stays manual or `strict`; the default gate is fast and legible, so verification never feels like a hung model.
+**Limits:** shell-based edits do not set the automatic gate's changed-file flag. Check relevance uses source extensions under the working directory, not actual import or test coverage; a mixed change set qualifies when at least one source file matches. Standalone HTML/CSS/assets need a relevant check or manual inspection. Passing checks do not establish that the requested behavior works.
 
-**Provenance ledger.** After a turn that did something, freecode prints a short, machine-derived summary of *what it actually did vs. what it's only assuming* — never parsed from the model's prose:
+**Provenance ledger.** The verified/observed/believed summary comes from tool and check results:
 
+```text
+verified  bun run typecheck passed
+observed  wrote src/app.ts; ran `git status`
+believed  changed 2 file(s) without running checks — unverified
 ```
-✓ verified  bun run typecheck passed
-· observed  wrote note.txt; ran `git status`
-~ believed  changed 2 file(s) without running checks — unverified
-```
 
-`verified` = checks that passed · `observed` = tools that actually ran · `believed` = changes asserted but not confirmed. The `believed` line is the honest one — it's where a polished "done" can hide an unchecked guess.
+The confidence badge reports verified, unverified, or failing work. Prose-based overclaim and contradiction warnings were removed in July because their heuristics produced noisy warnings; the factual ledger remains.
+
+## Local-model compatibility
+
+An empty initial response gets one silent retry. The text-tool parser can recover known calls from content and reasoning streams and deduplicates calls that also arrive in structured form. It defaults on for local/aggregator providers and off for native structured-tool providers; `FREECODE_PARSE_TEXT_TOOL_CALLS=0|1` overrides that choice. Recovered calls pass through the same permission and argument validation as structured calls.
+
+Use `/scan` to discover Ollama and llama-server endpoints, pick a server and model, and remember the endpoint for this folder. Network discovery runs on request. Local-model coding capability still needs the live evaluation described in [HANDOVER.md](HANDOVER.md).
+
+## Development checks
+
+Use Bun 1.3.13, matching CI. The suite has 906 tests across 135 files; run `bun test --timeout 30000` and `bun run typecheck`. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
+
+CI runs on Ubuntu. Windows/macOS CI coverage and keyboard-driven REPL integration tests remain open.
 
 ## Performance ledger — racing the ghost
 
@@ -297,8 +311,8 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-This is a working v0.1. See `SPEC.md` for the full design.
+The current package version is **0.1.14**. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 
-**Not implemented yet (fail honestly — no fake output):** AWS Bedrock (needs SigV4 signing) and Google Vertex (needs service-account auth) return a clear "not implemented" error. Also deferred: the gRPC bidirectional stream (`serve` is explicitly an experimental HTTP health placeholder) and the spinner shimmer component.
+**Not implemented yet (fail honestly — no fake output):** AWS Bedrock (needs SigV4 signing) and Google Vertex (needs service-account auth) return a clear "not implemented" error. Also deferred: the gRPC bidirectional stream (`serve` is explicitly an experimental HTTP health placeholder).

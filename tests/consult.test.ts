@@ -1,5 +1,6 @@
 import { test, expect, describe } from "bun:test";
 import { CONSULT_PROVIDERS, supervisorPrompt, consultBanner } from "../src/tui/consult";
+import { ICON } from "../src/tui/icons";
 
 describe("consult helpers", () => {
   test("offers implemented providers, never the unimplemented / mock ones", () => {
@@ -26,8 +27,8 @@ describe("consult helpers", () => {
 
   test("banner names the provider:model and the task", () => {
     expect(consultBanner("nim", "openai/gpt-oss-120b", "validate the fix")).toBe(
-      "🧐 Consulting supervisor nim:openai/gpt-oss-120b — validate the fix",
+      `${ICON.eye} Consulting supervisor nim:openai/gpt-oss-120b — validate the fix`,
     );
-    expect(consultBanner("lmstudio", "gemma", "")).toBe("🧐 Consulting supervisor lmstudio:gemma");
+    expect(consultBanner("lmstudio", "gemma", "")).toBe(`${ICON.eye} Consulting supervisor lmstudio:gemma`);
   });
 });

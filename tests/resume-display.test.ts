@@ -4,6 +4,7 @@
 // rows of bare ⚙ gears. This guards the corrected mapper.
 import { test, expect, describe } from "bun:test";
 import { restoredMessagesFromEvents, inputHistoryFromEvents } from "../src/commands/repl";
+import { ICON } from "../src/tui/icons";
 import type { SessionEvent } from "../src/session/manager";
 
 const events: SessionEvent[] = [
@@ -19,13 +20,13 @@ const events: SessionEvent[] = [
 describe("restoredMessagesFromEvents (/resume transcript)", () => {
   const msgs = restoredMessagesFromEvents(events, "sess");
 
-  test("tool calls reappear as '→ name(args)', not bare gears", () => {
-    const calls = msgs.filter((m) => m.role === "tool" && m.text.startsWith("→"));
+  test("tool calls restore the active icon, name, and arguments", () => {
+    const calls = msgs.filter((m) => m.role === "tool" && m.text.startsWith(`${ICON.toolCall} `));
     expect(calls).toHaveLength(2);
-    expect(calls[0]!.text).toContain("→ Grep(");
+    expect(calls[0]!.text).toContain(`${ICON.toolCall} Grep(`);
     expect(calls[0]!.text).toContain("DRAW");
     expect(calls[0]!.toolName).toBe("Grep");
-    expect(calls[1]!.text).toContain("→ FileRead(");
+    expect(calls[1]!.text).toContain(`${ICON.toolCall} FileRead(`);
   });
 
   test("tool results show their output preview, never empty", () => {

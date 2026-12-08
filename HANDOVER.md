@@ -1,77 +1,84 @@
-# freecode — Handover
+# freecode handover
 
-**Date:** 2026-06-13 · **Branch:** `feat/tier-a-parity` · **HEAD:** `c92ae08` · 222 commits · 558 tests green · typecheck clean.
+**Reviewed:** 2026-12-08 · **Branch:** `main` · **Source baseline:** `f421225` · **Package:** `0.1.14`
 
-This is an honest state-of-the-project document, written when the owner paused the project. It reports what *exists and is verified*, what *doesn't work*, and what's *unfinished* — not what was intended. Read it as a pick-up guide, not a pitch.
+This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
----
+## Run and verify
 
-## What freecode is
+Use Bun 1.3.13, the version pinned in CI:
 
-A provider-agnostic coding agent (Bun + Ink/React + TypeScript): a Claude-Code-style REPL + headless mode that runs any model from any provider (Anthropic, OpenAI, Gemini, Ollama, LM Studio, llama-server, DeepSeek, OpenRouter, NIM, …) through one agent loop, with self-verification, permissions, MCP, subagents, skills, plugins, and a git/PR workflow.
-
-**Run it:**
 ```bash
-bun install
-bun test                       # 558 tests
-bun run src/cli.tsx            # REPL (mock provider, no key)
+bun install --frozen-lockfile
+bun run typecheck
+bun test --timeout 30000
+bun run src/cli.tsx --provider mock
 ```
-The owner runs it from source via a shell function: `freecode → bun run src/cli.tsx`. So **every commit is live on the next invocation — no build step.** There is no compiled exe in normal use.
 
----
+The automated suite contains **906 tests across 135 files**. The December maintenance update makes the consult-banner and restored-transcript assertions use the active icon set, so they work in ASCII, Unicode, and Nerd Font modes. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 
-## The honest state of the world (the central finding)
+Validation on Windows, 2026-12-08:
 
-The project ran into one wall, and it's important the next person understands exactly where it is.
+| Check | Result |
+|---|---|
+| `bun test --timeout 30000`, default `TERM=dumb` / ASCII icons | 906 passed, 0 failed |
+| Full suite with `FREECODE_ICONS=unicode` | 906 passed, 0 failed |
+| `tests/consult.test.ts` and `tests/resume-display.test.ts` with `FREECODE_ICONS=nerd` | 11 passed, 0 failed |
+| `bun run typecheck` | Passed, no TypeScript errors |
 
-**The harness is sound.** With a *capable* model it works end-to-end. Verified live this session: **Opus 4.1 (via OpenRouter)** driving freecode fixed real Rust compile errors in a Tauri app, raised the command timeout itself, ran `tauri:build`, and produced shippable NSIS + MSI installers — and freecode's verify gate confirmed it. Orientation, the permission/verify path, `/scan` discovery, streaming, and the guards all work.
+Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
 
-**The local-model story is unproven for complex agentic work — this is the open problem.** 14B-class local models (tested: `qwen2.5:14b`, `qwen2.5-coder:14b` on Ollama) handle *simple* calls fine but flail on real multi-step edits. Observed, repeatedly:
-- **Wrong domain knowledge** — e.g. setting a Tauri window size by editing `build.defaultWidth` instead of `app.windows[0].width`. It guessed the schema instead of grounding in the file it had just read.
-- **Edit-format fumbling** — multiple failed `FileEdit` attempts per change.
-- **Tool calls emitted as TEXT** — the model writes a correct call as JSON in its content, but the Ollama chat template doesn't wrap it, so the server returns no structured `tool_calls`. (Root cause is server-side: the template, or run via `llama-server --jinja`, or a model whose template wraps calls. The non-coder `qwen2.5:7b/14b` templates DO return structured calls; the `qwen2.5-coder` ones did not — confirmed by probe on two boxes.)
-- **False "done" claims** — declaring an app "fully rebuilt" after a build that aborted/failed.
+## Current behavior
 
-These are **model-capability limits, not harness bugs** — but freecode does not yet catch all of them honestly (see Known Issues). The promising local paths were **never tested**: `qwen2.5-coder` via `llama-server --jinja`, and **devstral** (purpose-built for agentic coding, present on the `gaiking` box). If the next person wants the local story, *that* is the experiment to run before concluding it can't work.
+freecode is a coding agent built with TypeScript, Bun, and Ink/React. It provides an interactive REPL, headless/background runs, provider adapters, file and shell tools, permissions, MCP over stdio, subagents, skills, plugins, workflows, and project-scoped Honcho memory.
 
----
+- **Providers:** Anthropic, OpenAI-compatible services, Gemini, local servers, and an explicit mock provider. Bedrock and Vertex return unimplemented-provider errors.
+- **Verification:** `verifyMode=on` runs detected quick checks after successful `FileWrite`/`FileEdit` calls; `strict` uses full checks and the configured `verify` override. `/verify` runs full checks on demand. Failed automatic checks feed back into the agent loop, with at most three gate attempts.
+- **Agent-run checks:** the ledger recognizes `npm run tauri:build`, `cargo build`, and other build/test/lint commands. A later edit invalidates earlier agent-run check results. Failing checks take precedence over passing siblings in the confidence badge.
+- **Goals:** `/goal` runs full project checks before accepting a model's `GOAL: DONE`. A failure triggers another fix cycle; repeated failures stop the goal. With no verification command, completion carries an explicit unverified notice. The default cycle cap is **0 (uncapped)**; `FREECODE_GOAL_MAX` sets an optional positive cap. Interrupt and no-progress checks still apply.
+- **Local startup:** an empty initial response gets one silent retry. A second empty response produces an error. Regression coverage lives in `tests/cold-load-retry.test.ts`.
+- **Tool-call compatibility:** `filterTextToolCalls` parses known text-form calls from content and reasoning streams, removes parsed markup, and deduplicates structured/text twins. Parsing defaults on for local/aggregator providers and off for the native structured-tool providers listed in `text-tool-call.ts`. `FREECODE_PARSE_TEXT_TOOL_CALLS=0|1` overrides the gate. Recovered calls follow the tool permission and schema checks.
+- **Editing:** `FileEdit` accepts `diff` as an alias for `unifiedDiff` and can derive the path from the diff header.
+- **Discovery:** manual `/scan` discovers Ollama and llama-server endpoints across localhost, LAN, and Tailscale candidates. A server/model picker switches the session and remembers the selected endpoint for the working folder.
+- **Loop protection:** guards stop degeneration, eight consecutive executed-tool failures, and ten consecutive identical executed-tool calls. Output truncation produces a notice; the loop does not inject an automatic continuation prompt.
 
-## Known issues / unfinished (be precise: written vs not)
+## Changes to the old unfinished-work list
 
-### A workaround the owner flagged — recommend reverting
-- **`recoverTextToolCall` (commit `c92ae08`)** scrapes a tool call out of the model's text content when the server returns no structured `tool_calls`, and executes it. The owner correctly called this a **compensating hack**: it papers over a problem we'd already root-caused to the *server* (the chat template not wrapping calls). It also didn't deliver — the recovered build still aborted, and the model still lied about success on top of it. **Recommendation: revert `c92ae08`'s loop change and fix at the source** (template / `--jinja` / a model that emits structured calls). The `diff`-alias half of `c92ae08` (FileEdit accepting `diff` + deriving the path from the header) is a genuine input-robustness fix and can stay.
+| June handover item | Current state |
+|---|---|
+| Cold-load retry not written | Implemented with one retry and tests for persistent emptiness and abort. |
+| Tauri/Cargo build commands not recognized | Implemented in `recognizeCheckCommand`, with agent-check regression tests. |
+| Contradiction and overclaim warnings missing | Implemented after the handover, then removed in `190c59d` on July 19 because prose heuristics produced noisy warnings. The factual ledger and confidence badge remain. |
+| Revert the `recoverTextToolCall` loop patch | Superseded by the provider-gated streaming parser. Evaluate native tool calls against this parser with a controlled server/model experiment; do not apply the old blanket revert recommendation. |
+| Pickers cannot be unit-tested | Pure picker logic has unit coverage. Interactive keyboard and rendering flows still need integration coverage. |
 
-### Not written (no code exists — do not treat as pending status)
-1. **Contradiction-guard** — flag when the final reply claims it edited a file but 0 files actually changed this turn (`changedCount === 0`). The data is already in the turn ledger (`src/agent/loop.ts` ~line 526).
-2. **Failed-build → overclaim escalation** — the overclaim guard (`src/agent/overclaim.ts`) only counts *recognized* checks; `npm run tauri:build` / `cargo build` aren't recognized, so a failed build doesn't escalate the warning, and non-sweeping claims like *"fully rebuilt"* slip the regex entirely. The model lied "fully rebuilt" after an aborted build and nothing flagged it. Broaden the check recognizer and the claim regex.
-3. **Cold-load retry** — the first request to a freshly-loaded Ollama model returns empty (`end_turn`, no content); the immediate retry works. freecode treats the empty turn as "nothing to do." Retry once on an empty just-connected turn.
+`src/agent/overclaim.ts` and its contradiction/overclaim tests no longer exist. The old roadmap's references to them describe historical behavior.
 
-### Real, accepted limits
-- `tauri:build` (Rust compile) exceeds the 120s Bash timeout; a capable model raises `timeoutMs` itself, a weak one doesn't.
-- `src/commands/repl.tsx` is 2,529 lines — the TUI state machine is large; pickers can't be unit-tested headless (verified by typecheck + mirroring existing working pickers).
+## Remaining work
 
----
+1. **Measure local-model coding capability.** The June handover records an Opus 4.1/OpenRouter Tauri build and failures with 14B Ollama models. The repository has no checked-in follow-up establishing whether Devstral or a coder model served through `llama-server --jinja` can complete the representative task. Those historical observations do not establish current model capability. Record the model, server version, template, request, edits, tool results, final diff, and independent build/test outcome.
+2. **Close verification gaps.** Shell-based edits do not set the automatic gate's changed-file flag. `verifyCoversChanges` checks source extensions under the working directory and accepts a mixed set when at least one file qualifies; it does not establish actual compiler or test coverage. Standalone assets need a relevant check or manual inspection. Passing project checks also cannot establish that the requested behavior works.
+3. **Add interactive REPL coverage and reduce coupling.** `src/commands/repl.tsx` remains about 3,000 lines. Model filtering/windowing, transcript restoration, paste handling, and approval helpers have tests; keyboard-driven picker and goal orchestration flows need integration coverage.
+4. **Handle long jobs explicitly.** Bash defaults to 120 seconds and accepts `timeoutMs` up to 600,000. Long builds need a larger timeout. Persistent servers/watchers should use `runInBackground:true`.
+5. **Complete optional integrations as needed.** Bedrock requires SigV4 signing, Vertex requires service-account authentication, and `serve` remains an HTTP health placeholder without gRPC/protobuf streaming. MCP supports stdio; HTTP/SSE transport remains planned.
 
-## Architecture map (where to look)
+CI runs typecheck and tests on Ubuntu. A Windows/macOS CI matrix remains open even after local Windows verification. See [ROADMAP.md](ROADMAP.md) for other deferred features and reliability work.
 
-- **`src/agent/loop.ts`** (597 lines) — the agent loop: streaming, tool execution, auto-continue, verify gate, the turn ledger, compaction. The heart.
-- **`src/providers/openai-compat.ts`** — OpenAI-style request building + SSE streaming + tool-call accumulation. `src/providers/anthropic.ts` for the Anthropic path. `src/providers/registry.ts` builds a provider from resolved config (`ensureV1` adds `/v1` for local servers).
-- **`src/config/loader.ts`** — config resolution chain: flag > profile > env > settings > remembered > default. `normalizeLocalBaseUrl` for local servers.
-- **`src/providers/server-discovery.ts`** — `/scan`: probes localhost + Tailscale peers + LAN /24 for Ollama + llama-server.
-- **`src/agent/environment.ts`** — the project-root / orientation block injected into the system prompt (so the agent isn't fooled by its cwd).
-- **`src/agent/overclaim.ts`** + the ledger in `loop.ts` — the honesty guards (verified / observed / believed; overclaim warning).
-- **`src/tools/`** — Bash, FileRead/Write/Edit, Glob, Grep, Web*, ViewImage, Skill. `structured-validate.ts` rejects writes that corrupt JSON.
-- **`src/commands/repl.tsx`** — the entire TUI (pickers, slash commands, rendering).
-- **`SPEC.md`**, **`ROADMAP.md`**, **`PARITY_AUDIT.md`** — design + parity tracking.
+## Architecture map
 
----
+| Area | Source |
+|---|---|
+| Streaming, tool execution, retries, verification, ledger | `src/agent/loop.ts` |
+| Verification plan resolution and change-scope heuristic | `src/agent/verify.ts` |
+| Text-form tool parsing and provider gate | `src/agent/text-tool-call.ts` |
+| Goal prompts/status; REPL orchestration | `src/agent/goal.ts`, `src/commands/repl.tsx` |
+| Provider requests and streaming | `src/providers/openai-compat.ts`, `anthropic.ts`, `gemini.ts`, `registry.ts` |
+| Loaded context detection and endpoint discovery | `src/providers/local-context.ts`, `server-discovery.ts` |
+| Configuration, per-folder provider/model/endpoint memory | `src/config/loader.ts`, `last-session.ts` |
+| Project orientation and tool definitions | `src/agent/environment.ts`, `src/tools/registry.ts`, `src/tools/` |
+| Confidence, icons, pure picker helpers | `src/tui/confidence.ts`, `icons.ts`, `model-picker.ts` |
+| Project memory and scope | `src/memory/` |
 
-## Honest recommendation for whoever picks this up
+## Next experiment
 
-freecode-the-harness is good and worth keeping; with a frontier model it's a capable, honest coding agent. The unanswered question is the one that motivated the project: **can a local model in a normal hardware budget drive it well enough to be worth using over a frontier model?** That was never fairly tested — the runs that failed used a general (non-coder) model through a server that didn't emit structured tool calls, with two harness bugs in the loop (since fixed) and one compensating hack (recommend reverting). The clean experiment is still open:
-
-1. Revert the `recoverTextToolCall` hack; fix tool-calling at the server (`--jinja`, or a model whose template wraps calls).
-2. Run a representative task (e.g. the Tauri window-size edit) on **devstral** and on **qwen-coder via llama-server `--jinja`**.
-3. Write the three unwritten guards above so failures are *observable and honest* rather than silent.
-
-If a strong local model still can't do it, the honest conclusion is that freecode is a frontier-model tool — and that's a legitimate product, just not the one originally aimed at.
+Start with a representative edit/build task and a known native-tool configuration. Capture `freecode probe` output to establish what the server returns. Compare the same task with text-tool parsing disabled and enabled, inspect the diff, and run independent checks. Keep compatibility changes tied to reproducible failures. The removed prose-warning heuristics should not return as unfinished-work defaults.
