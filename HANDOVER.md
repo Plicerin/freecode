@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `23fe4f3` plus unreleased Docker sandboxing · **Published package:** `0.1.15` (new hardening changes are unreleased)
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `921cf29` plus the v0.1.16 release metadata and documentation update · **Package:** `0.1.16`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -31,9 +31,9 @@ Earlier icon-maintenance validation on Windows, 2026-12-08 (before the security 
 
 Release validation on Windows, 2026-12-09: `bun test --timeout 30000` passed all 985 tests across 142 files; `bun run typecheck` passed with no TypeScript errors. These checks use local fixtures and mocked providers, not live billable model requests.
 
-Unreleased hardening validation on Windows, 2026-12-09: **1,016 passed, 0 failed across 145 files** (31 added regressions); typecheck passed; frozen lockfile install made no changes; `bun audit --json` reported no advisories. The Node bundle built successfully; a clean local tarball install passed startup/mock/budget smoke checks on Node 22.23.1 and npm production audit reported zero vulnerabilities. These results are local; updated remote CI has not run yet.
+Unreleased hardening validation on Windows, 2026-12-09: **1,016 passed, 0 failed across 145 files** (31 added regressions); typecheck passed; frozen lockfile install made no changes; `bun audit --json` reported no advisories. The Node bundle built successfully; a clean local tarball install passed startup/mock/budget smoke checks on Node 22.23.1 and npm production audit reported zero vulnerabilities. The subsequent CI run at `921cf29` passed the full suite, typecheck, audit, and Node 20/22 package checks.
 
-Docker sandbox validation on Windows, 2026-12-09: **1,034 passed, 9 skipped, 0 failed across 147 files**; typecheck passed. The 18 portable sandbox regressions passed. The Node bundle built and startup/mock/budget smoke passed on Node 22.23.1. The 9 live Docker tests were skipped because Docker is unavailable locally; the new dedicated CI job has not run for this uncommitted change.
+Docker sandbox validation on Windows, 2026-12-09: **1,034 passed, 9 skipped, 0 failed across 147 files**; typecheck passed. The 18 portable sandbox regressions passed. The Node bundle built and startup/mock/budget smoke passed on Node 22.23.1. The 9 live Docker tests were skipped because Docker is unavailable locally; all nine live containment tests and cleanup passed in [Ubuntu Docker CI at `921cf29`](https://github.com/Plicerin/freecode/actions/runs/48357192944).
 
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
 
@@ -47,9 +47,9 @@ Approvals contain a frozen snapshot of complete validated arguments, with paged 
 
 Regression coverage: `endpoint-trust.test.ts`, `scoped-permissions.test.ts`, `approval-preview.test.ts`, and `headless-permissions.test.ts`. See the README's endpoint trust and access scopes section for configuration and the shell/hook/MCP boundary.
 
-## Unreleased dependency and execution hardening
+## Dependency and execution hardening — v0.1.16
 
-The current checkout upgrades Zod to 4 and `diff` to 8, migrates record schemas and provider JSON Schema conversion, removes unused gRPC dependencies (the server is still an HTTP placeholder), and refreshes patched transitive packages. A `shell-quote` override keeps the development lockfile patched without forcing incompatible `ws` major versions. CI now audits the full dependency tree. These changes were committed in `23fe4f3`; no new npm release was published.
+The current checkout upgrades Zod to 4 and `diff` to 8, migrates record schemas and provider JSON Schema conversion, removes unused gRPC dependencies (the server is still an HTTP placeholder), and refreshes patched transitive packages. A `shell-quote` override keeps the development lockfile patched without forcing incompatible `ws` major versions. CI now audits the full dependency tree. These changes were committed in `23fe4f3` and are included in version 0.1.16.
 
 Bash and all verification routes now require repository trust followed by exact-command approval in manual/auto mode. Trust binds the canonical root to a monitored content fingerprint; persistent trust is user-owned, while shell grants stay in memory and include that fingerprint. Pre-dispatch checks reject changed contents/directories. Automatic checks, goal acceptance checks, and manual `/verify` use the same path; absent security context and noninteractive confirmations fail closed. Explicit bypass skips those gates.
 
@@ -59,7 +59,7 @@ New regressions live in `repository-trust.test.ts`, `subprocess-security.test.ts
 
 Trust is not a complete attestation of ignored files, installed dependencies, symlink targets, or external code. Approved commands, user hooks, and MCP servers still have OS-user privileges; environment filtering does not hide credential files. Escaped descendants, already-exited parents, and intentional background jobs require stronger lifecycle/OS containment. Hooks/MCP startup is authorized by user configuration, not the repository-trust gate. Native OS backends remain open; the opt-in Docker backend described below adds subprocess isolation.
 
-## Unreleased Docker sandbox
+## Docker sandbox — v0.1.16
 
 `subprocess.sandbox` now supports strict `off`/`docker` policies. The Docker backend requires a cached immutable Linux image, a local engine, seccomp and working cgroup resource controls. No automatic image pulls, remote contexts, arbitrary Docker flags, extra host mounts, or host fallback are permitted. Commands use Linux `/bin/sh`; project files mount at `/workspace`. The image supplies the toolchain, not the Windows host.
 
@@ -67,11 +67,11 @@ The shared async launcher covers Bash, verification, lifecycle hooks and stdio M
 
 This is subprocess isolation, not isolation of the host agent or its built-in file/web tools. The entire mounted project remains readable (including secrets and `.git`) and writable unless explicitly read-only; there is no project disk quota. Network is off by default; `bridge` is unrestricted container networking. Runtime/kernel vulnerabilities, daemon failures and abrupt application/OS death remain limits. See README for setup, image compatibility, exact defaults and cleanup commands.
 
-`docker-sandbox.test.ts` adds 18 policy/failure/lifecycle regressions. `docker-sandbox.integration.test.ts` adds 9 real containment tests for host-file/rootfs denial, network denial, kernel/resource controls, read-only workspaces, checks/hooks, detached descendants, MCP and host IPC. A dedicated Ubuntu Docker CI job enables them explicitly and fails when prerequisites are missing. Live integration tests were skipped locally because Docker is not installed; no remote CI result is claimed for this uncommitted change.
+`docker-sandbox.test.ts` adds 18 policy/failure/lifecycle regressions. `docker-sandbox.integration.test.ts` adds 9 real containment tests for host-file/rootfs denial, network denial, kernel/resource controls, read-only workspaces, checks/hooks, detached descendants, MCP and host IPC. A dedicated Ubuntu Docker CI job enables them explicitly and fails when prerequisites are missing. Live integration tests were skipped locally because Docker is not installed; all nine passed in Ubuntu CI, including the final authorization guard and detached-descendant cleanup.
 
 ## Runtime and packaging
 
-The npm CLI requires Node.js 20 or newer, matching Ink 6. Package metadata, the Node build target, startup shim, and installers enforce the same minimum. Version 0.1.15 includes endpoint trust, scoped permissions, verification coverage, and shared execution budgets. Provider/model compatibility and billing estimates retain the limits documented in the README.
+The npm CLI requires Node.js 20 or newer, matching Ink 6. Package metadata, the Node build target, startup shim, and installers enforce the same minimum. Version 0.1.16 includes endpoint trust, scoped permissions, verification coverage, shared execution budgets, dependency fixes, repository/verification execution approval, and opt-in Docker sandboxing. Provider/model compatibility and billing estimates retain the limits documented in the README.
 
 ## Current behavior
 

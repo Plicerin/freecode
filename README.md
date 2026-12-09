@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Project status (2026-12-09): npm v0.1.15; execution hardening is unreleased.** The checkout adds patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing to the released endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
+> **Project status (2026-12-09): version 0.1.16.** This version includes patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing, alongside endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -228,9 +228,9 @@ Configure trust and scope in **user** `~/.freecode/settings.json`, which support
 
 Roots resolve relative to the active project; add an absolute path to authorize another folder. Omitted roots default to the project; empty root lists deny file access. `webOrigins` limits WebFetch destinations, including redirects, and search-provider API origins. Omit it to allow public web destinations subject to approval, or use `[]` to block the built-in web tools. The DuckDuckGo search API origin is `https://html.duckduckgo.com`; Tavily, Exa, and Firecrawl use `https://api.tavily.com`, `https://api.exa.ai`, and `https://api.firecrawl.dev`. Enable `allowSensitiveFiles` only for a trusted task. These policies do not constrain provider API calls, hooks, or approved shell/MCP code.
 
-## Repository trust and execution approval (unreleased)
+## Repository trust and execution approval
 
-In this checkout, Bash and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval; trusted unattended execution requires explicit `bypass`.
+Bash and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval; trusted unattended execution requires explicit `bypass`.
 
 The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered trust and exact-command grants. Contents and the canonical working directory are rechecked after approval, after asynchronous sandbox setup, and before dispatch; a change during review prevents execution.
 
@@ -238,7 +238,7 @@ Allow-once trusts that content snapshot for the session. Allow-always stores its
 
 The inventory hashes nonignored project files, plus root `.freecode` contents and supported execution-control files (including package manifests/lockfiles between the command directory and project root, even in ignored directories). Incomplete inventories fail closed: regular snapshots are capped at 10,000 files / 64 MiB; additional control files at 1,000 files / 8 MiB. Control-file symlinks are rejected. Other ignored/generated/sensitive files, ordinary symlink targets, installed dependencies, files outside the root, and concurrent filesystem races are outside this identity. Trust is a review checkpoint, not a full attestation or filesystem sandbox.
 
-## Subprocess controls (unreleased)
+## Subprocess controls
 
 Bash, verification checks, hooks, and stdio MCP servers receive a filtered environment. It retains basic PATH, home, temporary-directory, locale, terminal, and operating-system variables. Parent API keys, other credentials, agent sockets, and interpreter startup controls such as `NODE_OPTIONS`, `BASH_ENV`, and `GIT_CONFIG_*` are omitted by default. Tools can still read credentials from files accessible to the current OS user.
 
@@ -259,7 +259,7 @@ Foreground Bash and each verification command default to 120 seconds. `subproces
 
 With sandbox mode off, these controls do not restrict filesystem or network access, CPU, memory, or disk use at the OS level. Explicit `runInBackground:true` jobs intentionally outlive their task and are not stopped by its deadline. Descendants that escape a process group/tree or outlive an exited parent can evade cleanup. User-configured hooks and MCP servers run with the user's privileges; repository trust is not an additional approval gate for their startup. Bypass skips trust and approvals but retains environment filtering and normal foreground timeout handling.
 
-## Docker sandbox (unreleased)
+## Docker sandbox
 
 Set `subprocess.sandbox.mode` to `docker` in **user** settings to run Bash, verification, hooks, and stdio MCP servers in Linux containers. Omission or `{ "mode": "off" }` retains host execution. Container mode is opt-in and stays enforced even in permission `bypass`; repository trust and command approval remain independent gates in manual/auto mode. Startup errors never retry a command on the host.
 
@@ -305,7 +305,7 @@ Sandbox setup is asynchronous and counts toward foreground deadlines. Cancellati
 
 Cleanup is best effort during daemon outages, forced termination, or OS crashes. Inspect leftovers with `docker ps -a --filter label=org.freecode.sandbox=true`, review them, and remove individual containers with `docker rm -f <container-id>`. Container creation never executes the project command; only a successful, still-authorized launch starts it. No native Windows AppContainer or macOS/Linux native backend is included.
 
-Policy/failure tests run everywhere. Nine real containment tests in `tests/docker-sandbox.integration.test.ts` are opt-in locally and required by the Docker CI job: set `FREECODE_SANDBOX_INTEGRATION=1` and `FREECODE_SANDBOX_IMAGE` to a cached immutable Node image ID, then run that file. When explicitly enabled, missing Docker/image/kernel support fails the tests instead of skipping. The local Windows machine used for this change has no Docker installation, so live container tests have not run here.
+Policy/failure tests run everywhere. Nine real containment tests in `tests/docker-sandbox.integration.test.ts` are opt-in locally and required by the Docker CI job: set `FREECODE_SANDBOX_INTEGRATION=1` and `FREECODE_SANDBOX_IMAGE` to a cached immutable Node image ID, then run that file. When explicitly enabled, missing Docker/image/kernel support fails the tests instead of skipping. The local Windows machine used for this change has no Docker installation. All nine live containment tests and the no-leftover-container check passed in [Ubuntu Docker CI](https://github.com/Plicerin/freecode/actions/runs/48357192944); Windows/macOS Docker validation remains open.
 
 The launcher follows Docker's documented [container security/resource flags](https://docs.docker.com/reference/cli/docker/container/run/) and [nonrecursive bind-mount semantics](https://docs.docker.com/engine/storage/bind-mounts/).
 
@@ -452,7 +452,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-The published package version is **0.1.15**; the repository-trust, dependency, and subprocess changes described above are unreleased. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+The package version is **0.1.16**, including the repository-trust, dependency, subprocess, and Docker changes described above. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 
