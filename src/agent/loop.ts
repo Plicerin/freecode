@@ -1,6 +1,7 @@
 import type { Provider, ChatRequest, ChatMessage, ToolCall, TokenUsage, ImagePart } from "../providers/types";
 import type { Tool } from "../tools/types";
-import type { PermissionEngine, ApprovalCallback } from "../permissions/modes";
+import { createApprovalRequest, approvalGrantKey, type PermissionEngine, type ApprovalCallback } from "../permissions/modes";
+import { pathFromDiffHeader } from "../tools/file-edit";
 import { withRetry, isRateLimitError } from "../utils/retry";
 import { isRetryable } from "../providers/friendly-errors";
 import { debug } from "../utils/debug";
@@ -43,6 +44,7 @@ export interface AgentEvent {
 }
 
 export interface AgentLoopOptions {
+  cwd?: string;
   provider: Provider;
   tools: Tool[];
   model: string;
@@ -91,6 +93,7 @@ function maxOutputTokens(): number {
 }
 
 export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: number; usage: TokenUsage; aborted: boolean; messages: ChatMessage[] }> {
+  const cwd = opts.cwd ?? process.cwd();
   const tools = opts.tools;
   const maxOut = maxOutputTokens();
   // Drop any junk assistant scraps (a bare "')" etc.) the model emitted when it
@@ -478,7 +481,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         // a loose .css), running it would "pass" while proving nothing about the
         // edit — the tic-tac-toe trap. Refuse to credit it; end honestly unverified.
         const changedPaths = [...led.wrote, ...led.edited];
-        if (!verifyCoversChanges(changedPaths, process.cwd())) {
+        if (!verifyCoversChanges(changedPaths, cwd)) {
           verifyUncovered = true;
           logActivity(`VERIFY skipped — no changed file is in scope of ${plan.commands.join(" && ")} (changed: ${changedPaths.join(", ")})`);
           opts.onEvent({ type: "verify", text: `⚠ Not verified — \`${plan.commands.join(" && ")}\` doesn't cover the changed file(s). Open/run them to confirm.` });
@@ -486,7 +489,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         }
         verifyAttempts += 1;
         opts.onEvent({ type: "verify", text: `⏳ Verifying: ${plan.commands.join(" && ")}…` });
-        const res = await runVerify(plan, process.cwd(), opts.signal);
+        const res = await runVerify(plan, cwd, opts.signal);
         if (opts.signal?.aborted) { aborted = true; break; }
         if (res.ok) {
           logActivity(`VERIFY ${res.ranCommands.join(" && ")} → PASS`);
@@ -522,18 +525,6 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         opts.onEvent({ type: "tool_result", result: { id: call.id, output: msg, ok: false, durationMs: 0 } });
         continue;
       }
-      const argsSummary = JSON.stringify(call.arguments).slice(0, 200);
-      const approval = await opts.permission.decide(
-        { tool: tool.name, argsSummary, reason: tool.permission },
-        opts.promptUser,
-      );
-      if (approval === "deny") {
-        opts.permission.rememberDenied({ tool: tool.name, argsSummary });
-        const deniedMsg = "User denied this tool call.";
-        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: deniedMsg });
-        opts.onEvent({ type: "tool_result", result: { id: call.id, output: deniedMsg, ok: false, durationMs: 0 } });
-        continue;
-      }
       const parsed = tool.schema.safeParse(call.arguments);
       if (!parsed.success) {
         const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
@@ -546,20 +537,45 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         debug.warn(`${tool.name} args rejected`, { err: errMsg, argumentKeys: Object.keys(call.arguments) });
         continue;
       }
+      const input = parsed.data as Record<string, unknown>;
+      if (tool.name === "FileEdit" && !input.path && typeof (input.unifiedDiff ?? input.diff) === "string") {
+        input.path = pathFromDiffHeader(String(input.unifiedDiff ?? input.diff)) ?? undefined;
+      }
+      // Snapshot after schema validation so an asynchronous approval cannot
+      // change the arguments that eventually execute.
+      const argsSummary = JSON.stringify(parsed.data);
+      const executionArgs = JSON.parse(argsSummary);
+      const request = createApprovalRequest(tool.name, executionArgs, tool.permission, cwd);
+      const resourceKey = approvalGrantKey(request);
+      const approval = await opts.permission.decide(request, opts.promptUser);
+      if (approval === "deny") {
+        opts.permission.rememberDenied(request);
+        const deniedMsg = opts.permission.checkScope(request) ?? "User denied this tool call.";
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: deniedMsg });
+        opts.onEvent({ type: "tool_result", result: { id: call.id, output: deniedMsg, ok: false, durationMs: 0 } });
+        continue;
+      }
       // PreToolUse hook — can veto the call (non-zero exit blocks it).
-      const pre = await runHooks("PreToolUse", opts.hooks, { event: "PreToolUse", tool: tool.name, arguments: parsed.data, cwd: process.cwd() }, tool.name, opts.signal);
+      const pre = await runHooks("PreToolUse", opts.hooks, { event: "PreToolUse", tool: tool.name, arguments: executionArgs, cwd }, tool.name, opts.signal);
       if (pre.blocked) {
         const msg = `Blocked by PreToolUse hook: ${pre.reason}`;
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: msg });
         opts.onEvent({ type: "tool_result", result: { id: call.id, output: msg, ok: false, durationMs: 0 } });
         continue;
       }
+      const scopeError = opts.permission.checkScope(request);
+      if (scopeError || approvalGrantKey(request) !== resourceKey) {
+        const message = scopeError ?? "Tool target changed while awaiting approval. Request approval again.";
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: message });
+        opts.onEvent({ type: "tool_result", result: { id: call.id, output: message, ok: false, durationMs: 0 } });
+        continue;
+      }
       // Shadow-copy anything this call is about to overwrite, BEFORE it runs —
       // covers FileWrite/FileEdit and any file a Bash command writes (e.g. a raw
       // `node -e "...writeFileSync..."`). Fail-soft; never blocks the tool.
-      snapshotBeforeToolRun(tool.name, parsed.data, process.cwd());
+      snapshotBeforeToolRun(tool.name, executionArgs, cwd);
       const t0 = Date.now();
-      const result = await tool.run(parsed.data, { cwd: process.cwd(), signal: opts.signal });
+      const result = await tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy });
       const durationMs = Date.now() - t0;
       // Scrub secrets from tool output BEFORE it touches the model, transcript,
       // or session log. A `Get-ChildItem Env:` or `cat .env` can spill live keys.
@@ -589,7 +605,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         agentCheckFailures.clear();
       }
       // Record the action for the provenance ledger (facts, not the model's prose).
-      const a = parsed.data as { path?: string; command?: string };
+      const a = executionArgs as { path?: string; command?: string };
       if (tool.name === "FileWrite" && result.ok) led.wrote.push(a.path ?? "?");
       else if (tool.name === "FileEdit" && result.ok) led.edited.push(a.path ?? "?");
       else if (tool.name === "FileRead") led.read += 1;
@@ -611,7 +627,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
       messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: payload });
       opts.onEvent({ type: "tool_result", result: { id: call.id, output: payload, ok: result.ok, durationMs } });
       // PostToolUse hook — observe the result (side effects only; can't block).
-      await runHooks("PostToolUse", opts.hooks, { event: "PostToolUse", tool: tool.name, arguments: parsed.data, result: { ok: result.ok, output: result.output.slice(0, 4000) }, cwd: process.cwd() }, tool.name, opts.signal);
+      await runHooks("PostToolUse", opts.hooks, { event: "PostToolUse", tool: tool.name, arguments: executionArgs, result: { ok: result.ok, output: result.output.slice(0, 4000) }, cwd }, tool.name, opts.signal);
       // Collect any images the tool returned (e.g. ViewImage); they're surfaced
       // AFTER all tool results so the tool-response block stays contiguous
       // (providers reject a user message interleaved between tool results).
@@ -703,7 +719,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
     }
   }
 
-  await runHooks("Stop", opts.hooks, { event: "Stop", turns, aborted, cwd: process.cwd() }, undefined, opts.signal);
+  await runHooks("Stop", opts.hooks, { event: "Stop", turns, aborted, cwd }, undefined, opts.signal);
   opts.onEvent({ type: "done", reason: aborted ? "aborted" : turnsCapped && turns >= opts.maxTurns ? "max_turns" : "end_turn" });
   return { turns, usage: total, aborted, messages };
 }

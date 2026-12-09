@@ -96,7 +96,7 @@ export class OpenAICompatProvider implements Provider {
     const headers: Record<string, string> = {};
     const auth = this.opts.authHeader ?? "bearer";
     if (auth !== "none" && this.apiKey) headers["authorization"] = `Bearer ${this.apiKey}`;
-    const resp = await fetch(`${this.baseUrl}/models`, { headers, cache: "no-store", signal: AbortSignal.timeout(8000) });
+    const resp = await fetch(`${this.baseUrl}/models`, { headers, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(8000) });
     if (!resp.ok) return [];
     const json = (await resp.json()) as { data?: Array<Record<string, unknown>> };
     return json.data ?? [];
@@ -220,7 +220,7 @@ export class OpenAICompatProvider implements Provider {
       makeError(this.id, streamTimeoutMessage(this.id, this.opts.providerName, req.model, this.baseUrl), "timeout", true);
     let resp: Response;
     try {
-      resp = await fetch(url, { method: "POST", headers, body: JSON.stringify(body), signal: watchdog.signal });
+      resp = await fetch(url, { method: "POST", headers, redirect: "error", body: JSON.stringify(body), signal: watchdog.signal });
     } catch (err) {
       watchdog.clear();
       throw watchdog.timedOut() ? timeoutError() : friendlyError(err, this.id, req.model);

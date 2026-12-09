@@ -14,6 +14,7 @@ import type { AgentType } from "./agent-types";
 /** Everything a sub-agent run needs except the per-call task. Supplied lazily by
  *  the host (via a getter) so a mid-session provider/model switch is honoured. */
 export interface SubAgentContext {
+  cwd?: string;
   provider: Provider;
   model: string;
   tools: Tool[]; // the sub-agent's toolset — MUST NOT contain the Agent tool
@@ -53,6 +54,7 @@ export async function runSubAgent(
     ? opts.tools.filter((t) => opts.agentType!.tools!.includes(t.name))
     : opts.tools;
   const result = await runAgentLoop({
+    cwd: opts.cwd,
     provider: opts.provider,
     tools,
     model: opts.model,

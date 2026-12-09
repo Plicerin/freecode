@@ -7,6 +7,7 @@ import { isIP } from "node:net";
 import { Readable } from "node:stream";
 import { createBrotliDecompress, createGunzip, createInflate } from "node:zlib";
 import type { Tool } from "./types";
+import { webScopeViolation, type AccessPolicy } from "../permissions/scope";
 import { createDeadline } from "../utils/abort";
 
 /** Is `ip` a loopback / private / link-local / unique-local address — i.e. an SSRF
@@ -226,9 +227,12 @@ async function guardedFetch(
   signal: AbortSignal,
   lookupFn: WebFetchLookup,
   requestFn: WebFetchRequest,
+  policy?: AccessPolicy,
 ): Promise<WebFetchResponse | { blocked: string }> {
   let current = url;
   for (let hop = 0; hop < 6; hop++) {
+    const blocked = policy && webScopeViolation(current, policy);
+    if (blocked) return { blocked };
     const resolved = await resolveWebTarget(current, lookupFn);
     if ("blocked" in resolved) {
       return { blocked: `Refusing to fetch ${current}: ${resolved.blocked}. WebFetch is restricted to public http(s) URLs. To reach a local/internal host, set FREECODE_WEBFETCH_ALLOW_LOCAL=1.` };
@@ -300,7 +304,7 @@ export function createWebFetchTool(dependencies: WebFetchDependencies = {}): Too
       // the context. Every redirect hop is re-checked, so nothing internal is contacted.
       let resp: WebFetchResponse;
       try {
-        const r = await guardedFetch(args.url, watch.signal, lookupFn, requestFn);
+        const r = await guardedFetch(args.url, watch.signal, lookupFn, requestFn, ctx.accessPolicy);
         if ("blocked" in r) {
           watch.clear();
           return { ok: false, output: "", error: r.blocked };

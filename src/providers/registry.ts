@@ -5,6 +5,7 @@ import { OpenAICompatProvider } from "./openai-compat";
 import { GeminiProvider } from "./gemini";
 import { UnimplementedProvider } from "./unimplemented";
 import type { ResolvedConfig } from "../config/schema";
+import { assertProviderEndpointTrusted, EndpointTrustError } from "../config/endpoint-trust";
 import { debug } from "../utils/debug";
 import { loadTokens } from "../auth/store";
 import { ANTHROPIC_OAUTH_BETAS } from "../auth/anthropic-oauth";
@@ -19,6 +20,7 @@ function ensureV1(url: string): string {
 }
 
 export function buildProvider(config: ResolvedConfig): Provider {
+  assertProviderEndpointTrusted(config.provider, config.baseUrl, !!config.apiKey, config.trustedProviderOrigins);
   const base = buildBaseProvider(config);
   // MRM throttle: when set, gate every chat request through a shared limiter so
   // the cap is global across the main agent, sub-agents, and workflows.
@@ -43,12 +45,16 @@ function buildBaseProvider(config: ResolvedConfig): Provider {
         try {
           const tokens = loadTokens("anthropic");
           if (tokens?.accessToken) {
+            assertProviderEndpointTrusted("anthropic", baseUrl, true, config.trustedProviderOrigins);
             if (isExpired(tokens, Date.now())) {
               debug.warn("anthropic OAuth token expired — run `freecode auth refresh anthropic`");
             }
             return new AnthropicProvider({ baseUrl, oauthToken: tokens.accessToken, betaHeader: ANTHROPIC_OAUTH_BETAS });
           }
-        } catch { /* fall through to api-key mode */ }
+        } catch (error) {
+          // Endpoint trust failures must not be swallowed by OAuth's fail-soft path.
+          if (error instanceof EndpointTrustError) throw error;
+        }
       }
       return new AnthropicProvider({ apiKey, baseUrl });
     }

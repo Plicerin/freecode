@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Tool } from "./types";
 import { structuredWriteError } from "./structured-validate";
 import { suggestPath } from "./suggest-path";
+import { fileScopeViolation } from "../permissions/scope";
 
 const ArgsSchema = z.object({
   // Optional: a unified diff carries its own +++/--- path, so we can derive it.
@@ -219,6 +220,8 @@ export const FileEditTool: Tool<z.infer<typeof ArgsSchema>> = {
       return { ok: false, output: "", error: "No file path: pass `path`, or a unified diff whose +++/--- header names the file." };
     }
     const abs = isAbsolute(path) ? path : resolve(ctx.cwd, path);
+    const blocked = ctx.accessPolicy && (fileScopeViolation(abs, true, ctx.accessPolicy) || fileScopeViolation(abs, false, ctx.accessPolicy));
+    if (blocked) return { ok: false, output: "", error: blocked };
     if (!existsSync(abs)) {
       const hint = suggestPath(abs);
       return { ok: false, output: "", error: `File not found: ${path}${hint ? ` — did you mean "${hint}"?` : ""}` };

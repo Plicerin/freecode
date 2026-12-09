@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-08 · **Branch:** `main` · **Source baseline:** `f421225` · **Package:** `0.1.14`
+**Reviewed:** 2026-12-08 · **Branch:** `main` · **Source baseline:** `3e6e40a` plus the endpoint-trust/scoped-permission security update · **Package:** `0.1.14`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -15,9 +15,9 @@ bun test --timeout 30000
 bun run src/cli.tsx --provider mock
 ```
 
-The automated suite contains **906 tests across 135 files**. The December maintenance update makes the consult-banner and restored-transcript assertions use the active icon set, so they work in ASCII, Unicode, and Nerd Font modes. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
+The automated suite contains **947 tests across 139 files**. The December maintenance update makes the consult-banner and restored-transcript assertions use the active icon set, so they work in ASCII, Unicode, and Nerd Font modes. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 
-Validation on Windows, 2026-12-08:
+Earlier icon-maintenance validation on Windows, 2026-12-08 (before the security regressions below):
 
 | Check | Result |
 |---|---|
@@ -27,6 +27,16 @@ Validation on Windows, 2026-12-08:
 | `bun run typecheck` | Passed, no TypeScript errors |
 
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
+
+## Security update
+
+Endpoint trust now rejects project-selected origins unless user settings, an explicit endpoint choice, or a user-remembered local endpoint authorizes them. This protects saved/environment API keys, OAuth tokens, and context sent through keyless local providers. Provider requests reject redirects and require HTTPS for remote credential endpoints. User settings use `trustedProviderOrigins`, keyed by provider.
+
+File read/write roots default to the project; scope checks resolve symlinks and block common credential/configuration paths. Tools recheck at execution. Attachments and recursive searches follow the same scope; web destinations and search-provider APIs can be limited with `permissions.webOrigins`, including redirect hops. Auto mode honors tool confirmation metadata. Explicit bypass disables tool scopes but keeps provider endpoint trust.
+
+Approvals contain a frozen snapshot of complete validated arguments, with paged rendering and escaped terminal/bidi controls. Grants identify a file/search root, WebFetch origin, or exact command/external/search call. Only scoped read grants persist; old tool-wide grants require renewed approval. Headless/background runs no longer synthesize consent: actions needing confirmation fail closed unless the caller selected bypass.
+
+Regression coverage: `endpoint-trust.test.ts`, `scoped-permissions.test.ts`, `approval-preview.test.ts`, and `headless-permissions.test.ts`. See the README's endpoint trust and access scopes section for configuration and the shell/hook/MCP boundary.
 
 ## Current behavior
 

@@ -2,6 +2,7 @@ import { readFileSync, statSync, existsSync } from "node:fs";
 import { resolve, isAbsolute, extname } from "node:path";
 import { z } from "zod";
 import type { Tool } from "./types";
+import { fileScopeViolation } from "../permissions/scope";
 
 const MEDIA: Record<string, string> = {
   ".png": "image/png",
@@ -24,6 +25,8 @@ export const ViewImageTool: Tool<z.infer<typeof ArgsSchema>> = {
   permission: "safe",
   async run(args, ctx) {
     const abs = isAbsolute(args.path) ? args.path : resolve(ctx.cwd, args.path);
+    const blocked = ctx.accessPolicy && fileScopeViolation(abs, false, ctx.accessPolicy);
+    if (blocked) return { ok: false, output: "", error: blocked };
     const ext = extname(abs).toLowerCase();
     const mediaType = MEDIA[ext];
     if (!mediaType) {

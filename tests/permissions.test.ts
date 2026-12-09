@@ -3,7 +3,7 @@
 // allow-always persistence (which was never broken, but is the contract that
 // makes the keypress fix matter).
 import { test, expect, describe } from "bun:test";
-import { approvalDecisionForKey, createPermissionEngine, type ApprovalCallback } from "../src/permissions/modes";
+import { approvalDecisionForKey, createPermissionEngine, createApprovalRequest, approvalGrantKey, type ApprovalCallback } from "../src/permissions/modes";
 
 describe("approvalDecisionForKey — conventional mapping", () => {
   test("y = allow once, a = allow always, n/d/esc = deny", () => {
@@ -23,11 +23,11 @@ describe("approvalDecisionForKey — conventional mapping", () => {
 describe("permission engine — allow-always persists, allow-once does not", () => {
   const req = (command: string) => ({ tool: "Bash", argsSummary: `{"command":"${command}"}` });
 
-  test("allow-always caches the tool — later calls don't re-prompt", async () => {
+  test("allow-always caches the exact command — an identical call does not re-prompt", async () => {
     const eng = createPermissionEngine("manual");
     expect(await eng.decide(req("ls"), (async () => "allow-always") as ApprovalCallback)).toBe("allow");
     let asked = false;
-    const d = await eng.decide(req("pwd"), (async () => { asked = true; return "deny"; }) as ApprovalCallback);
+    const d = await eng.decide(req("ls"), (async () => { asked = true; return "deny"; }) as ApprovalCallback);
     expect(asked).toBe(false); // never re-prompted
     expect(d).toBe("allow");
   });
@@ -42,10 +42,10 @@ describe("permission engine — allow-always persists, allow-once does not", () 
 
   test("setMode keeps prior allow-always grants (a provider/model switch must not forget them)", async () => {
     const eng = createPermissionEngine("manual");
-    expect(await eng.decide({ tool: "WebFetch", argsSummary: "{}" }, (async () => "allow-always") as ApprovalCallback)).toBe("allow");
+    expect(await eng.decide(createApprovalRequest("WebFetch", { url: "https://docs.example/a" }, "confirm", process.cwd()), (async () => "allow-always") as ApprovalCallback)).toBe("allow");
     eng.setMode("manual"); // e.g. /provider re-resolves config and re-syncs the (same) mode
     let asked = false;
-    const d = await eng.decide({ tool: "WebFetch", argsSummary: "{different}" }, (async () => { asked = true; return "deny"; }) as ApprovalCallback);
+    const d = await eng.decide(createApprovalRequest("WebFetch", { url: "https://docs.example/b" }, "confirm", process.cwd()), (async () => { asked = true; return "deny"; }) as ApprovalCallback);
     expect(asked).toBe(false); // still remembered
     expect(d).toBe("allow");
     expect(eng.mode).toBe("manual");
@@ -53,20 +53,21 @@ describe("permission engine — allow-always persists, allow-once does not", () 
 });
 
 describe("permission engine — persisted grants (survive a relaunch)", () => {
-  test("loads persisted grants at creation so a remembered tool never re-prompts", async () => {
+  test("ignores legacy tool-wide grants restored from disk", async () => {
     // Simulate a relaunch: FileWrite was allow-always'd in a prior session.
     const eng = createPermissionEngine("manual", { grants: { load: () => ["FileWrite"], persist: () => {} } });
     let asked = false;
     const d = await eng.decide({ tool: "FileWrite", argsSummary: "{}" }, (async () => { asked = true; return "deny"; }) as ApprovalCallback);
-    expect(asked).toBe(false); // pre-approved from disk → no prompt
-    expect(d).toBe("allow");
+    expect(asked).toBe(true);
+    expect(d).toBe("deny");
   });
 
   test("persist() is called when a NEW allow-always grant is made", async () => {
     const persisted: string[] = [];
     const eng = createPermissionEngine("manual", { grants: { load: () => [], persist: (t) => persisted.push(t) } });
-    await eng.decide({ tool: "FileEdit", argsSummary: "{}" }, (async () => "allow-always") as ApprovalCallback);
-    expect(persisted).toEqual(["FileEdit"]);
+    const req = createApprovalRequest("FileRead", { path: "README.md" }, "safe", process.cwd());
+    await eng.decide(req, (async () => "allow-always") as ApprovalCallback);
+    expect(persisted).toEqual([approvalGrantKey(req)]);
   });
 
   test("a one-time allow does NOT persist", async () => {

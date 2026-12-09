@@ -15,6 +15,7 @@ import { newSession, resumeSession, appendEvent, readSession, readConversationSt
 import { historyFromEvents } from "../session/history";
 import { McpManager } from "../mcp/manager";
 import { nowIso } from "../utils/ids";
+import { resolveAccessPolicy } from "../permissions/scope";
 
 export type Sink = (chunk: string, stream: "out" | "err") => void;
 
@@ -33,7 +34,7 @@ export interface HeadlessResult {
 
 export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult> {
   const cwd = opts.cwd ?? process.cwd();
-  const config = loadConfig({ flags: opts.flags });
+  const config = loadConfig({ flags: opts.flags, cwd });
   const provider = buildProvider(config);
   const tools = buildToolRegistry({
     webSearch: {
@@ -50,7 +51,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   if (summary) opts.sink(`[${summary}]\n`, "err");
   tools.push(...mcp.tools);
 
-  const { images, files, notes } = extractAttachments(opts.prompt, cwd);
+  const { images, files, notes } = extractAttachments(opts.prompt, cwd, config.permissionMode === "bypass" ? undefined : resolveAccessPolicy(cwd, config.permissions));
   for (const n of notes) opts.sink(`[attachment] ${n}\n`, "err");
   const effectivePrompt = files.length
     ? opts.prompt + "\n\n" + files.map((f) => `Contents of ${f.path}:\n\`\`\`\n${f.content}\n\`\`\``).join("\n\n")
@@ -67,10 +68,17 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
     : [];
   appendEvent(session, { kind: "user", text: opts.prompt, ts: nowIso() });
 
-  const allow = (async () => "allow") as ApprovalCallback;
-  const permission = createPermissionEngine(config.permissionMode); // headless: `allow` cb auto-approves; no persisted grants
+  // Without a human, confirmation must fail closed. Explicit bypass remains
+  // available for trusted unattended automation.
+  let approvalDenied = false;
+  const allow: ApprovalCallback = (req) => {
+    approvalDenied = true;
+    opts.sink(`[permission] ${req.tool} requires confirmation; no interactive approval is available. Use bypass only for trusted automation.\n`, "err");
+    return "deny";
+  };
+  const permission = createPermissionEngine(config.permissionMode, { cwd, scopes: config.permissions });
   tools.push(createAgentTool(() => ({
-    provider, model: config.model, tools, permission, promptUser: allow,
+    provider, model: config.model, tools, permission, promptUser: allow, cwd,
     hooks: config.hooks, contextWindow: contextWindowFor(config.model),
   })));
 
@@ -78,6 +86,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   let ok = true;
   try {
     const result = await runAgentLoop({
+      cwd,
       provider,
       tools,
       model: config.model,
@@ -127,5 +136,5 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   } finally {
     await mcp.stopAll();
   }
-  return { ok, finalText: finalText.trim() };
+  return { ok: ok && !approvalDenied, finalText: finalText.trim() };
 }

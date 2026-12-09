@@ -20,6 +20,7 @@ import { resolveWorkflows, getWorkflow, runWorkflow, composeWorkflow, type Workf
 import { filterChatModels, orderChatModels, pickerWindow, searchModels, sortFreeFirst } from "../tui/model-picker";
 import { matchCommands, resolveSubmit } from "../tui/slash-complete";
 import { createApprovalQueue } from "../tui/approval-queue";
+import { approvalPreviewPage } from "../tui/approval-preview";
 import { resolvePlugins, setPluginEnabled, installPlugin, uninstallPlugin } from "../plugins";
 import { startBackground } from "../background/runner";
 import { reapJobs } from "../background/registry";
@@ -550,9 +551,10 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   // in a ref (created once); a live permission-mode change syncs onto it below
   // instead of rebuilding, so switching provider/model never forgets approvals.
   const permissionRef = useRef<PermissionEngine | null>(null);
-  if (!permissionRef.current) permissionRef.current = createPermissionEngine(config.permissionMode, { grants: makeGrantStore(process.cwd()) });
+  if (!permissionRef.current) permissionRef.current = createPermissionEngine(config.permissionMode, { grants: makeGrantStore(process.cwd()), scopes: config.permissions });
   const permission = permissionRef.current;
   useEffect(() => { permission.setMode(config.permissionMode); }, [config.permissionMode]);
+  useEffect(() => { permission.setScopes(config.permissions); }, [config.permissions]);
   const trackerRef = useRef(
     new ContextTracker({
       threshold: config.contextThreshold,
@@ -665,6 +667,12 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   // Emit the "generating very slowly" warning at most once per turn.
   const crawlWarnedRef = useRef(false);
   const [pending, setPending] = useState<ApprovalRequest | null>(null);
+  const [approvalOffset, setApprovalOffset] = useState(0);
+  useEffect(() => { setApprovalOffset(0); }, [pending]);
+  const approvalPageSize = Math.max(3, (process.stdout.rows ?? 24) - 12);
+  const approvalWidth = Math.max(12, (process.stdout.columns ?? 80) - 6);
+  const approvalPage = useMemo(() => pending ? approvalPreviewPage(pending, approvalWidth, approvalPageSize, approvalOffset) : null,
+    [pending, approvalWidth, approvalPageSize, approvalOffset]);
   // Interactive resume picker: when open, ↑/↓ choose and Enter resumes.
   const [picker, setPicker] = useState<{ items: SessionMeta[]; idx: number } | null>(null);
   // Interactive model picker: when open, ↑/↓ choose and Enter switches.
@@ -1085,7 +1093,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
     logActivity(`USER ${prompt.replace(/\s+/g, " ").trim().slice(0, 200)}`);
     setBusy(true);
     setErrorLine(null);
-    const { images, files, notes } = extractAttachments(prompt, process.cwd());
+    const { images, files, notes } = extractAttachments(prompt, process.cwd(), permission.accessPolicy);
     const failed = notes.filter((n) => !n.startsWith("attached ") && !n.startsWith("included "));
     // Inline attached text files into the prompt the model receives (display stays clean).
     const effectivePrompt = files.length
@@ -2382,6 +2390,19 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       exitNow();
       return;
     }
+    // While a tool-approval prompt is open, keys select a decision and nothing else.
+    if (pending) {
+      // esc = bail out: abort the run AND deny the whole queue, so a fan-out of
+      // blocked sub-agents unwinds on a single keypress.
+      if (key.escape) { abortRef.current?.abort(); approvalQueue.flush(); return; }
+      if (key.upArrow) { setApprovalOffset((value) => Math.max(0, value - 1)); return; }
+      if (key.downArrow) { setApprovalOffset((value) => Math.min(Math.max(0, (approvalPage?.total ?? 0) - approvalPageSize), value + 1)); return; }
+      if (key.pageUp) { setApprovalOffset((value) => Math.max(0, value - approvalPageSize)); return; }
+      if (key.pageDown) { setApprovalOffset((value) => Math.min(Math.max(0, (approvalPage?.total ?? 0) - approvalPageSize), value + approvalPageSize)); return; }
+      const decision = approvalDecisionForKey(input2, false);
+      if (decision) approvalQueue.resolveHead(decision);
+      return;
+    }
     // While the resume picker is open, ↑/↓ choose, Enter resumes, Esc cancels.
     if (picker) {
       if (key.upArrow) { setPicker((p) => (p ? { ...p, idx: Math.max(0, p.idx - 1) } : p)); return; }
@@ -2488,15 +2509,6 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         if (clean) setScanPicker({ ...sp, query: sp.query + clean, idx: 0 });
       }
       return; // swallow everything else while picking
-    }
-    // While a tool-approval prompt is open, keys select a decision and nothing else.
-    if (pending) {
-      // esc = bail out: abort the run AND deny the whole queue, so a fan-out of
-      // blocked sub-agents unwinds on a single keypress.
-      if (key.escape) { abortRef.current?.abort(); approvalQueue.flush(); return; }
-      const decision = approvalDecisionForKey(input2, false);
-      if (decision) approvalQueue.resolveHead(decision);
-      return;
     }
     // esc interrupts a running turn — and a running /goal (even during its verify
     // window, when `busy` is briefly false), stopping the loop like `/goal stop`.
@@ -2764,7 +2776,8 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             <Text bold color={theme.hex.warning}>{pending.tool}</Text>
             <Text dimColor>?</Text>
           </Text>
-          <Text dimColor>{pending.argsSummary}</Text>
+          <Text dimColor>{approvalPage?.text}</Text>
+          <Text dimColor>Arguments {approvalPage ? `${approvalPage.offset + 1}-${approvalPage.end} of ${approvalPage.total} lines` : ""} · ↑/↓ or PgUp/PgDn to review all</Text>
         </Box>
       ) : consultPicker && consultPicker.stage === "provider" ? (
         <Box flexDirection="column" borderStyle="round" borderColor={theme.user} paddingX={1} marginTop={1}>
@@ -2932,7 +2945,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       )}
       <Box paddingX={1} flexDirection="row" justifyContent="space-between">
         {pending ? (
-          <Text dimColor>[y] allow once · [a] allow always · [n] deny (esc)</Text>
+          <Text dimColor>[y] allow once · [a] allow this resource/command · [n] deny (esc)</Text>
         ) : busy ? (
           <Text dimColor>esc to interrupt</Text>
         ) : (

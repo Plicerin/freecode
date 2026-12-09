@@ -1,5 +1,6 @@
 import { z } from "zod";
 import type { Tool } from "./types";
+import { webScopeViolation } from "../permissions/scope";
 import { createDeadline } from "../utils/abort";
 
 const ArgsSchema = z.object({
@@ -37,6 +38,9 @@ export function createWebSearchTool(opts: WebSearchOptions = {}): Tool<z.infer<t
     permission: "confirm",
     async run(args, ctx) {
       const backend = pickBackend(opts, args.backend);
+      const origins = { duckduckgo: "https://html.duckduckgo.com", tavily: "https://api.tavily.com", exa: "https://api.exa.ai", firecrawl: "https://api.firecrawl.dev" };
+      const blocked = ctx.accessPolicy && webScopeViolation(origins[backend], ctx.accessPolicy);
+      if (blocked) return { ok: false, output: "", error: blocked };
       const timeoutMs = 20_000;
       const watch = createDeadline(ctx.signal, timeoutMs);
       try {
@@ -71,7 +75,7 @@ interface SearchHit { title: string; url: string; snippet: string; }
 
 async function duckduckgo(query: string, max: number, signal: AbortSignal): Promise<SearchResult> {
   const url = `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`;
-  const resp = await fetch(url, { headers: { "user-agent": "freecode/0.1 (+https://example.invalid)" }, signal });
+  const resp = await fetch(url, { headers: { "user-agent": "freecode/0.1 (+https://example.invalid)" }, redirect: "error", signal });
   if (!resp.ok) return { ok: false, output: "", error: `DuckDuckGo HTTP ${resp.status}` };
   const html = await resp.text();
   const hits = extractDDG(html).slice(0, max);
@@ -102,6 +106,7 @@ function decodeHtml(s: string): string {
 
 async function tavily(query: string, key: string, max: number, signal: AbortSignal): Promise<SearchResult> {
   const resp = await fetch("https://api.tavily.com/search", {
+    redirect: "error",
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({ api_key: key, query, max_results: max }),
@@ -115,6 +120,7 @@ async function tavily(query: string, key: string, max: number, signal: AbortSign
 
 async function exa(query: string, key: string, max: number, signal: AbortSignal): Promise<SearchResult> {
   const resp = await fetch("https://api.exa.ai/search", {
+    redirect: "error",
     method: "POST",
     headers: { "content-type": "application/json", "x-api-key": key },
     body: JSON.stringify({ query, numResults: max }),
@@ -128,6 +134,7 @@ async function exa(query: string, key: string, max: number, signal: AbortSignal)
 
 async function firecrawl(query: string, key: string, max: number, signal: AbortSignal): Promise<SearchResult> {
   const resp = await fetch("https://api.firecrawl.dev/v1/search", {
+    redirect: "error",
     method: "POST",
     headers: { "content-type": "application/json", authorization: `Bearer ${key}` },
     body: JSON.stringify({ query, limit: max }),

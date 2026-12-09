@@ -2,6 +2,7 @@ import { existsSync, readFileSync, statSync, readdirSync } from "node:fs";
 import { resolve, isAbsolute, extname, dirname, basename } from "node:path";
 import type { ImagePart } from "../providers/types";
 import { closest } from "../utils/fuzzy";
+import { fileScopeViolation, type AccessPolicy } from "../permissions/scope";
 
 /** Suggest the nearest existing filename in the same directory (typo help). */
 function suggestSibling(abs: string): string | undefined {
@@ -39,6 +40,7 @@ export interface FileAttachment {
 export function extractAttachments(
   text: string,
   cwd: string,
+  policy?: AccessPolicy,
 ): { text: string; images: ImagePart[]; files: FileAttachment[]; notes: string[] } {
   const images: ImagePart[] = [];
   const files: FileAttachment[] = [];
@@ -53,6 +55,8 @@ export function extractAttachments(
     if (!m[1]) p = p.replace(/[)\].,:;!?'"]+$/, "");
     if (!p) continue;
     const abs = isAbsolute(p) ? p : resolve(cwd, p);
+    const blocked = policy && fileScopeViolation(abs, false, policy);
+    if (blocked) { notes.push(`attachment blocked: ${p} (${blocked})`); continue; }
     const ext = extname(p).toLowerCase();
     const mediaType = MEDIA[ext];
     const isFile = existsSync(abs) && statSync(abs).isFile();

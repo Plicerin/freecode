@@ -71,6 +71,13 @@ export type HookConfig = z.infer<typeof HookSchema>;
 export const HooksSchema = z.record(z.array(HookSchema)); // keyed by event name
 export type HooksConfig = z.infer<typeof HooksSchema>;
 
+export const PermissionScopesSchema = z.object({
+  readRoots: z.array(z.string().min(1)).optional(),
+  writeRoots: z.array(z.string().min(1)).optional(),
+  webOrigins: z.array(z.string().url()).optional(),
+  allowSensitiveFiles: z.boolean().optional(),
+});
+
 export const SettingsSchema = z.object({
   model: z.string().min(1).optional(),
   permissionMode: PermissionModeSchema.optional(),
@@ -85,6 +92,8 @@ export const SettingsSchema = z.object({
   extraEnv: z.record(z.string()).optional(),
   mcpServers: z.record(McpServerSchema).optional(),
   hooks: HooksSchema.optional(),
+  permissions: PermissionScopesSchema.optional(),
+  trustedProviderOrigins: z.record(z.array(z.string().url())).optional(),
   verify: z.union([z.string(), z.array(z.string())]).optional(),
   verifyMode: z.enum(["off", "on", "strict"]).optional(),
   memory: MemorySettingsSchema.optional(),
@@ -106,6 +115,8 @@ export const ResolvedConfigSchema = z.object({
   enableExtendedThinking: z.boolean().default(false),
   mcpServers: z.record(McpServerSchema).optional(),
   hooks: HooksSchema.optional(),
+  permissions: PermissionScopesSchema.optional(),
+  trustedProviderOrigins: z.record(z.array(z.string().url())).optional(),
   verify: z.union([z.string(), z.array(z.string())]).optional(),
   verifyMode: z.enum(["off", "on", "strict"]).default("on"),
   memory: z.object({

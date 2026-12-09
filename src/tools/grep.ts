@@ -1,10 +1,11 @@
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
-import { relative } from "node:path";
+import { relative, resolve } from "node:path";
 import fg from "fast-glob";
 import { z } from "zod";
 import { getEnv } from "../utils/env";
 import type { Tool, ToolContext, ToolResult } from "./types";
+import { fileScopeViolation, toolScopeViolation, SENSITIVE_GLOBS } from "../permissions/scope";
 
 // A content search must never hang the agent. Pointed at a huge tree (a home dir,
 // vendored source, a ROM dump folder) ripgrep can run for many MINUTES on
@@ -45,6 +46,9 @@ export function createGrepTool(opts: GrepOptions = {}): Tool<Args> {
     schema: ArgsSchema,
     permission: "safe",
     async run(args, ctx) {
+      const blocked = ctx.accessPolicy && toolScopeViolation("Grep", args, ctx.cwd, ctx.accessPolicy);
+      if (blocked) return { ok: false, output: "", error: blocked };
+      args = { ...args, path: resolve(ctx.cwd, args.path ?? ".") };
       if (rgAvailable !== false) {
         const viaRg = await tryRipgrep(rg, args, ctx);
         if (viaRg) {
@@ -63,6 +67,9 @@ function tryRipgrep(rg: string, args: Args, ctx: ToolContext): Promise<ToolResul
   const flags: string[] = ["--no-heading", "--line-number", "--no-config", "--max-filesize", "2M"];
   if (args.ignoreCase) flags.push("-i");
   for (const ig of [".git/", "node_modules/", "dist/"]) flags.push("-g", `!${ig}`);
+  if (ctx.accessPolicy && !ctx.accessPolicy.allowSensitiveFiles) {
+    for (const pattern of SENSITIVE_GLOBS) flags.push("--iglob", `!${pattern}`);
+  }
   if (args.glob) flags.push("-g", args.glob);
   if (args.contextLines) flags.push("-C", String(args.contextLines));
   const target = args.path ?? ctx.cwd;
@@ -159,6 +166,7 @@ async function jsGrep(args: Args, ctx: ToolContext): Promise<ToolResult> {
   const deadline = Date.now() + grepTimeoutMs();
 
   for (const file of files) {
+    if (ctx.accessPolicy && fileScopeViolation(file, false, ctx.accessPolicy)) continue;
     if (matchCount >= limit || scanned >= 5000) break;
     if (Date.now() > deadline) { timedOut = true; break; }
     scanned += 1;

@@ -2,7 +2,7 @@
 
 **Historical comparison target:** Anthropic Claude Code v2.1.x, based on its public changelog at the time of the original roadmap. This update checks freecode's source; it does not re-audit the latest Claude Code release.
 **Method:** track implemented foundations and remaining work against repository source and tests. The shipped notes preserve earlier release history; the current snapshot below supersedes their old defaults and status claims.
-**Created:** 2026-06-04 · **Reviewed:** 2026-12-08 · **Source baseline:** `main` at `f421225` · **Package:** `0.1.14`
+**Created:** 2026-06-04 · **Reviewed:** 2026-12-08 · **Source baseline:** `main` at `3e6e40a` plus the security update · **Package:** `0.1.14`
 
 > **2026-12-08 maintenance review.** The June handover predates later reliability, memory, and UI changes. Cold-start retry, Tauri/Cargo check recognition, workflow concurrency limits, and the manual endpoint picker have shipped. Local-model coding capability still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md).
 
@@ -10,7 +10,7 @@ Track each feature against source and tests. Automated checks cover mocked provi
 
 ## Current verification and priorities
 
-- Suite: **906 tests across 135 files**; typecheck: `bun run typecheck`; CI runtime: **Bun 1.3.13** on Ubuntu. Terminal-dependent assertions now use the active icon set.
+- Suite: **947 tests across 139 files**; typecheck: `bun run typecheck`; CI runtime: **Bun 1.3.13** on Ubuntu. Terminal-dependent assertions now use the active icon set.
 - Verification: quick checks by default, full/configured checks in strict mode and `/goal`, agent-run check tracking, and a factual verified/observed/believed ledger. Prose-based overclaim and contradiction warnings were removed in July (`190c59d`) because they produced noisy warnings.
 - Open priorities: documented local-model edit/build evaluation; shell-based mutation tracking and stronger check relevance; keyboard-driven REPL integration tests; Windows/macOS CI.
 - Optional integrations remain unfinished: Bedrock, Vertex, full gRPC serving, and HTTP/SSE MCP transport.
@@ -53,7 +53,7 @@ Agent loop + streaming · tools: Bash, Read/Write/Edit, Glob, Grep, ViewImage, W
 ## Tier B — substantial but lean-feasible
 - [ ] **Richer hooks** — add SessionStart/End, UserPromptSubmit, Notification, SubagentStop, PreCompact + rich outputs (`additionalContext`, `sessionTitle`, `reloadSkills`). *(freecode has 3: Pre/PostToolUse, Stop.)*
 - [~] **Scheduling/automation** — `/goal` runs project checks before accepting DONE, feeds failed checks into fix cycles, and labels completion unverified when no checks exist. The default cycle cap is 0 (uncapped); `FREECODE_GOAL_MAX` sets an optional cap. Esc and `/goal stop` halt it. `/schedule` (cron) and `/loop` remain pending.
-- [~] **Granular permissions** — per-project persistent approval grants have shipped (`src/config/permission-grants.ts`). Per-pattern Bash/path/domain allow-deny policy, `keybindings.json`, managed/org settings, and sandboxing remain open.
+- [~] **Granular permissions** — project-default read/write roots, sensitive-file checks, symlink-aware enforcement, web-origin policies, and metadata-aware approval have shipped. Grants now identify resources or exact calls; only scoped read grants persist. Provider credential endpoints require origin trust, and full approval arguments are paged and escaped. OS sandboxing, richer shell policies, managed/org settings, and keybinding configuration remain open.
 - [ ] **`AskUserQuestion` tool** — interactive multiple-choice prompting.
 - [~] **Session depth** — [x] `/expand [n]` reveals the full output of a truncated tool result (the transcript shows an 8-line preview; full output lives in context). Pending: prompt history search (Ctrl+R), `/clear`, `/status`, **session-fork `/branch`** (distinct from the git `/branch` already shipped), `/color`/`/theme`.
 - [ ] **LSP integration** — `workspaceSymbol`, language-server ops.
@@ -78,7 +78,7 @@ Agent loop + streaming · tools: Bash, Read/Write/Edit, Glob, Grep, ViewImage, W
   - [ ] per-run cost ceiling.
 - [ ] **Live model behavior evaluations** — add reproducible edit/build tasks with model/server/template/request capture, expected tool behavior, independent checks, and final diffs. Mocked agent-loop regressions already exist, but the repository has no checked-in follow-up settling the handover's Devstral / coder-model-through-`llama-server --jinja` experiment.
 - [x] **Loop/repetition guards** — degeneration detection, an eight-consecutive-executed-tool-failure circuit breaker, and a ten-consecutive-identical-executed-call guard have shipped. Intervening different calls reset the identical-call counter; broader multi-step loops still need behavior evaluation.
-- [~] **Prompt-injection defense** — WebFetch labels fetched content as untrusted data. Web tools declare permission `confirm`, but the permission engine's safe-tool name list auto-approves them in `auto` mode; bypass mode skips prompts. WebFetch also validates destinations/redirects and pins public DNS results to reduce SSRF risk. These controls do not establish resistance to instructions embedded in files, search results, or fetched pages; adversarial model evaluations and stronger boundaries remain open.
+- [~] **Prompt-injection defense** — WebFetch labels fetched content as untrusted data, pins public DNS results, and validates redirects. Web tools now honor confirmation requirements in auto mode; path roots, sensitive-file checks, optional web-origin policies, endpoint credential trust, and complete approvals limit available actions. Adversarial live-model evaluations and an OS sandbox remain open; approved shell, hooks, and MCP code can still operate outside the built-in file/web scopes.
 - [ ] **Verification coverage** — detect edits made through Bash and improve check relevance beyond source-extension matching. `verifyCoversChanges` accepts a mixed change set when any source file qualifies; standalone assets and excluded files still need relevant checks or manual inspection.
 - [ ] **REPL integration coverage** — exercise keyboard-driven pickers, goal orchestration, and rendering; reduce coupling in the roughly 3,000-line component. Pure picker/transcript/paste/approval helpers already have unit coverage.
 - [x] **Cold-start and check recognition** — one empty initial response gets a retry; Tauri/Cargo build commands count toward the factual ledger, with stale-pass invalidation and failing-check precedence.
@@ -119,6 +119,7 @@ Verify gate · provenance ledger · factual confidence badge · `/log` activity 
 
 Historical release notes follow. Their test counts and defaults describe those releases; use the current snapshot and handover for present behavior. In particular, the goal cap is now optional, and the overclaim/contradiction warnings no longer exist.
 
+- **2026-12-08 — Endpoint trust and scoped permissions**: credential-origin checks, project-default file roots, sensitive-file and symlink checks, web-origin enforcement, resource/exact-call grants, paged complete approval arguments, and fail-closed headless approvals. Added regression tests for endpoint/key forwarding, scope escapes, redirect destinations, long argument tails, and headless execution.
 - **2026-12-08 — Tests and documentation maintenance**: consult-banner and resume-transcript tests use the selected icon map instead of Unicode literals. Refreshed the handover, README, and active roadmap against `f421225`, including implemented reliability fixes, intentional warning removal, and remaining verification/evaluation limits.
 - **July 2026 — Current source behavior**: provider-gated text-tool parsing handles content/reasoning streams; cold-start retry and broader build-check recognition are implemented; prose-based contradiction/overclaim warning boxes were removed in `190c59d`. Runtime hardening, project-scoped memory fixes, and package version 0.1.14 are present.
 - **2026-06-08/09 — Reliability + UX hardening sweep (Tier R, Windows, Tier B/C)** — a session of almost entirely production-found bugs (the Tier-R thesis in action). 36 commits; highlights:

@@ -96,6 +96,7 @@ export class GeminiProvider implements Provider {
     if (!this.apiKey) return fallback;
     try {
       const resp = await fetch(`${this.baseUrl}/v1beta/models?key=${this.apiKey}&pageSize=1000`, {
+        redirect: "error",
         signal: AbortSignal.timeout(8000),
       });
       if (!resp.ok) return fallback;
@@ -132,6 +133,7 @@ export class GeminiProvider implements Provider {
     let resp: Response;
     try {
       resp = await fetch(url, {
+        redirect: "error",
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify(body),

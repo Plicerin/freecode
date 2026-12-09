@@ -160,6 +160,7 @@ export class AnthropicProvider implements Provider {
     if (!this.apiKey && !this.oauthToken) return fallback;
     try {
       const resp = await fetch(`${this.baseUrl}/v1/models?limit=1000`, {
+        redirect: "error",
         headers: { ...this.authHeaders(), "anthropic-version": "2023-06-01" },
         signal: AbortSignal.timeout(8000),
       });
@@ -193,6 +194,7 @@ export class AnthropicProvider implements Provider {
     let resp: Response;
     try {
       resp = await fetch(url, {
+        redirect: "error",
         method: "POST",
         headers: {
           "content-type": "application/json",

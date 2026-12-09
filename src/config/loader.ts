@@ -1,5 +1,6 @@
 import type { Profile } from "./schema";
-import { PROFILE_PATH } from "../utils/paths";
+import { resolve } from "node:path";
+import { assertProviderEndpointTrusted, endpointOrigin } from "./endpoint-trust";
 import { loadJsoncSettings } from "./settings-jsonc";
 import { loadProfile } from "./profile";
 import { readLastSession, rememberedFor } from "./last-session";
@@ -209,7 +210,7 @@ export interface LoadOptions {
 }
 
 export function loadConfig(opts: LoadOptions): ResolvedConfig {
-  const profile = loadProfile(opts.profilePath ?? PROFILE_PATH);
+  const profile = loadProfile(opts.profilePath ?? resolve(opts.cwd ?? process.cwd(), ".freecode-profile.json"));
   const settings: Settings = loadJsoncSettings(opts.settingsPath);
   const last = readLastSession(opts.lastSessionPath, opts.cwd ?? process.cwd()); // remembered per-folder (lowest priority)
 
@@ -290,6 +291,16 @@ export function loadConfig(opts: LoadOptions): ResolvedConfig {
     undefined,
   );
   const finalApiKey = apiKeyPick.value;
+  // Only user-owned settings and explicit CLI/environment choices can authorize
+  // forwarding credentials. A project profile cannot add a trusted origin.
+  const trustedProviderOrigins = { ...settings.trustedProviderOrigins };
+  // Local endpoint selections already saved by the user (/scan, --base-url)
+  // retain trust on reopening. A repository profile cannot write this user store.
+  const explicitOrigins = [opts.flags.baseUrl, envBaseUrl, localProvider ? rememberedBaseUrl : undefined]
+    .filter((value): value is string => !!value)
+    .map((value) => endpointOrigin(LOCAL_SERVER_PROVIDERS.has(finalProvider) ? normalizeLocalBaseUrl(value) : value));
+  trustedProviderOrigins[finalProvider] = [...(trustedProviderOrigins[finalProvider] ?? []), ...explicitOrigins];
+  assertProviderEndpointTrusted(finalProvider, finalBaseUrl, !!finalApiKey, trustedProviderOrigins);
 
   const permPick = pick(
     opts.flags.permissionMode,
@@ -373,6 +384,8 @@ export function loadConfig(opts: LoadOptions): ResolvedConfig {
     enableExtendedThinking: opts.flags.enableExtendedThinking ?? settings.enableExtendedThinking ?? DEFAULTS.enableExtendedThinking,
     mcpServers: settings.mcpServers,
     hooks: settings.hooks,
+    permissions: settings.permissions,
+    trustedProviderOrigins,
     verify: settings.verify,
     verifyMode: opts.flags.verifyMode ?? settings.verifyMode ?? "on",
     memory,

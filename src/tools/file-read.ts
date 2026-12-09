@@ -3,6 +3,7 @@ import { resolve, isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Tool } from "./types";
 import { suggestPath } from "./suggest-path";
+import { fileScopeViolation } from "../permissions/scope";
 
 const ArgsSchema = z.object({
   path: z.string().min(1),
@@ -39,6 +40,8 @@ export const FileReadTool: Tool<z.infer<typeof ArgsSchema>> = {
   permission: "safe",
   async run(args, ctx) {
     const abs = isAbsolute(args.path) ? args.path : resolve(ctx.cwd, args.path);
+    const blocked = ctx.accessPolicy && fileScopeViolation(abs, false, ctx.accessPolicy);
+    if (blocked) return { ok: false, output: "", error: blocked };
     if (!existsSync(abs)) {
       const hint = suggestPath(abs);
       return { ok: false, output: "", error: `File not found: ${args.path}${hint ? ` — did you mean "${hint}"?` : ""}` };

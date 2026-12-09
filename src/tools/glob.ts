@@ -2,6 +2,8 @@ import fg from "fast-glob";
 import { z } from "zod";
 import { getEnv } from "../utils/env";
 import type { Tool } from "./types";
+import { resolve } from "node:path";
+import { fileScopeViolation, toolScopeViolation, SENSITIVE_GLOBS } from "../permissions/scope";
 
 // Like Grep, a Glob over a huge tree can stall for a long time (it's the read-only
 // investigation plan mode leans on). Bound how long the AGENT waits — the walk may
@@ -27,15 +29,19 @@ export const GlobTool: Tool<z.infer<typeof ArgsSchema>> = {
   schema: ArgsSchema,
   permission: "safe",
   async run(args, ctx) {
-    const cwd = args.cwd ?? ctx.cwd;
+    const cwd = resolve(ctx.cwd, args.cwd ?? ".");
+    const policy = ctx.accessPolicy;
+    const blocked = policy && toolScopeViolation("Glob", args, ctx.cwd, policy);
+    if (blocked) return { ok: false, output: "", error: blocked };
     try {
       const walk = fg(args.pattern, {
         cwd,
         dot: args.dot ?? false,
         onlyFiles: args.onlyFiles ?? true,
         onlyDirectories: args.onlyDirs ?? false,
-        ignore: args.ignore ?? ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/.next/**", "**/.cache/**"],
+        ignore: [...(args.ignore ?? ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/.next/**", "**/.cache/**"]), ...(policy && !policy.allowSensitiveFiles ? SENSITIVE_GLOBS : [])],
         absolute: false,
+        followSymbolicLinks: false,
       });
       // Don't let the turn hang on a huge enumeration: cap the wait.
       const matches = await Promise.race([
@@ -49,7 +55,8 @@ export const GlobTool: Tool<z.infer<typeof ArgsSchema>> = {
           metadata: { timedOut: true },
         };
       }
-      const limited = args.limit ? matches.slice(0, args.limit) : matches;
+      const scoped = policy ? matches.filter((path) => !fileScopeViolation(resolve(cwd, path), false, policy)) : matches;
+      const limited = args.limit ? scoped.slice(0, args.limit) : scoped;
       return {
         ok: true,
         output: limited.join("\n") || "(no matches)",

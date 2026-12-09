@@ -1,5 +1,6 @@
 import type { z } from "zod";
 import type { ToolDefinition, ImagePart } from "../providers/types";
+import type { AccessPolicy } from "../permissions/scope";
 
 export type { ToolDefinition } from "../providers/types";
 
@@ -7,6 +8,7 @@ export interface ToolContext {
   cwd: string;
   signal?: AbortSignal;
   onProgress?: (chunk: string) => void;
+  accessPolicy?: AccessPolicy;
 }
 
 export interface ToolResult {

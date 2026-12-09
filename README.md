@@ -198,10 +198,34 @@ Bash has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped sh
 ## Permissions
 
 - `manual` — prompt for tool calls unless an approval grant already allows the tool
-- `auto` — auto-approve the engine's safe-tool names: `FileRead`, `Glob`, `Grep`, `WebSearch`, and `WebFetch`; prompt for other tools unless granted
-- `bypass` — no prompts, log only
+- `auto` — auto-approve scoped read tools only when their metadata says `safe`; web tools require confirmation unless a matching scoped grant exists
+- `bypass` — skip tool approvals and file/web scopes for trusted automation; provider credential endpoint trust still applies
 
-Denials are remembered per session, so the same call is not re-prompted on retry. Allow-always grants apply per tool; eligible grants persist per project. Web tools declare permission `confirm`, but the engine's name-based safe list still auto-approves them in `auto` mode.
+Denials identify the complete arguments and working directory. Allow-always grants cover one file/search root, one WebFetch origin, or one exact shell/external/search call. Only resource-scoped read grants persist per project; legacy tool-wide grants are ignored. The approval panel contains the full validated arguments: use ↑/↓ or PgUp/PgDn to inspect all pages. Terminal controls and bidi overrides appear as escaped text.
+
+File tools, attachments, and searches default to the current project roots. They resolve symlinks before access and block common credential/configuration files such as `.env`, private-key files, `.ssh`, and `.git`. Extra roots and sensitive-file access require user settings. Approved shell commands, lifecycle hooks, and external MCP tools are not an OS sandbox; their own code can access resources outside the file-tool scopes.
+
+## Endpoint trust and access scopes
+
+Provider requests may go to their provider's default origin, a user-approved origin, or an origin chosen through an explicit `--base-url`/provider endpoint environment variable. Trust also applies to keyless local providers; user-selected local endpoints saved in per-folder session memory retain trust when reopened. A project profile cannot grant trust. Custom profiles that borrow a vault/environment key fail closed until their endpoint origin is approved. Remote credential endpoints require HTTPS; loopback endpoints may use HTTP. Provider requests reject redirects.
+
+Configure trust and scope in **user** `~/.freecode/settings.json`, which supports JSONC:
+
+```jsonc
+{
+  "trustedProviderOrigins": {
+    "openai": ["https://proxy.example.com"]
+  },
+  "permissions": {
+    "readRoots": ["."],
+    "writeRoots": ["."],
+    "webOrigins": ["https://docs.example.com", "https://html.duckduckgo.com"],
+    "allowSensitiveFiles": false
+  }
+}
+```
+
+Roots resolve relative to the active project; add an absolute path to authorize another folder. Omitted roots default to the project; empty root lists deny file access. `webOrigins` limits WebFetch destinations, including redirects, and search-provider API origins. Omit it to allow public web destinations subject to approval, or use `[]` to block the built-in web tools. The DuckDuckGo search API origin is `https://html.duckduckgo.com`; Tavily, Exa, and Firecrawl use `https://api.tavily.com`, `https://api.exa.ai`, and `https://api.firecrawl.dev`. Enable `allowSensitiveFiles` only for a trusted task. These policies do not constrain provider API calls, hooks, or approved shell/MCP code.
 
 ## Hooks
 
@@ -257,7 +281,7 @@ Use `/scan` to discover Ollama and llama-server endpoints, pick a server and mod
 
 ## Development checks
 
-Use Bun 1.3.13, matching CI. The suite has 906 tests across 135 files; run `bun test --timeout 30000` and `bun run typecheck`. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
+Use Bun 1.3.13, matching CI. The suite has 947 tests across 139 files; run `bun test --timeout 30000` and `bun run typecheck`. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
 
 CI runs on Ubuntu. Windows/macOS CI coverage and keyboard-driven REPL integration tests remain open.
 
@@ -283,7 +307,7 @@ CLAUDE_CODE_UNATTENDED_RETRY=1 \
   bun run src/cli.tsx --print --prompt "summarize the test failures"
 ```
 
-`CLAUDE_CODE_UNATTENDED_RETRY=1` switches retry to infinite (default 10) for unattended CI runs.
+`CLAUDE_CODE_UNATTENDED_RETRY=1` switches retry to infinite (default 10) for unattended CI runs. Headless/background runs deny actions that require interactive confirmation and report failure if confirmation was required. Use `auto` for scoped safe reads or explicitly select `--permission-mode bypass` for trusted automation that needs writes, shell commands, or network tools.
 
 ## Sessions
 

@@ -1,25 +1,30 @@
-// Persist "allow always" grants for read-only built-ins PER PROJECT FOLDER so
+// Persist resource-scoped "allow always" grants for read-only built-ins so
 // they survive a relaunch. Mutating, command-execution, and external tool grants
 // stay session-only. This machine-managed file is separate from settings.json so
 // it never clobbers hand-edited (possibly commented) config.
 import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { writeFileAtomic } from "../utils/atomic";
-import { join, dirname } from "node:path";
+import { join, dirname, isAbsolute } from "node:path";
 import { APP_DIR } from "../utils/paths";
 import type { GrantStore } from "../permissions/modes";
 import { debug } from "../utils/debug";
 
-// Persist only intrinsically read-only built-ins. A tool-wide grant has no
-// argument/path scope, so persisting FileWrite/FileEdit or an external MCP tool
-// would silently authorize unrelated future mutations after a relaunch.
-const PERSISTABLE = new Set<string>(["FileRead", "Glob", "Grep", "WebSearch", "WebFetch", "ViewImage", "Skill"]);
+// Only tool::canonical-path grants persist. Legacy tool-wide grants are ignored,
+// and write, shell, web, and external grants stay within the current session.
+const PERSISTABLE = new Set<string>(["FileRead", "Glob", "Grep", "ViewImage"]);
 
 /** May this tool's allow-always grant be persisted across sessions? */
 export function isPersistableTool(tool: string): boolean {
   return PERSISTABLE.has(tool);
 }
 
-// On disk: a per-CWD map of granted tool names, so each project folder keeps its
+export function isPersistableGrant(grant: string): boolean {
+  if (typeof grant !== "string") return false;
+  const separator = grant.indexOf("::");
+  return separator > 0 && isPersistableTool(grant.slice(0, separator)) && isAbsolute(grant.slice(separator + 2));
+}
+
+// On disk: a per-CWD map of scoped grant keys, so each project folder keeps its
 // own standing approvals independent of the others.
 interface GrantsFile {
   byCwd?: Record<string, string[]>;
@@ -42,17 +47,18 @@ function readFileSafe(p: string): GrantsFile {
   }
 }
 
-/** Persisted allow-always read-only tool names for a project folder. */
+/** Persisted resource-scoped read grants for a project folder. */
 export function readGrants(cwd: string, path?: string): string[] {
   if (path === undefined && underTest) return [];
   const file = readFileSafe(path ?? defaultPath());
-  return (file.byCwd?.[cwd] ?? []).filter(isPersistableTool);
+  const stored = file.byCwd?.[cwd];
+  return Array.isArray(stored) ? stored.filter(isPersistableGrant) : [];
 }
 
 /** Persist one allow-always grant for a folder. No-op for non-persistable tools
  * and if it's already saved. Never throws — remembering must not break a run. */
 export function persistGrant(cwd: string, tool: string, path?: string): void {
-  if (!isPersistableTool(tool)) return;
+  if (!isPersistableGrant(tool)) return;
   if (path === undefined && underTest) return;
   const p = path ?? defaultPath();
   try {
