@@ -100,6 +100,9 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
       enableExtendedThinking: config.enableExtendedThinking,
       hooks: config.hooks,
       verifyMode: config.verifyMode,
+      executionBudget: config.executionBudget,
+      verificationRules: config.verificationRules,
+      acceptanceChecks: config.acceptanceChecks,
       verifyPlan: config.verifyMode === "strict" ? resolveVerify(cwd, config.verify) : config.verifyMode === "on" ? resolveQuickVerify(cwd) : undefined,
       permission,
       promptUser: allow,
@@ -114,7 +117,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
           opts.sink(`[result] ok=${e.result.ok} bytes=${e.result.output.length}\n`, "err");
         } else if (e.type === "compacted" && e.text) {
           opts.sink(`\n[${e.text}]\n`, "err");
-        } else if (e.type === "verify" && e.text) {
+        } else if ((e.type === "verify" || e.type === "budget") && e.text) {
           opts.sink(`\n${e.text}\n`, "err");
         } else if (e.type === "ledger" && e.ledger) {
           const L = e.ledger;

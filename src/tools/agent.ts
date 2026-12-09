@@ -62,6 +62,7 @@ export function createAgentTool(getCtx: () => AgentToolContext): Tool {
         const r = await runSubAgent({
           ...c,
           cwd: ctx.cwd,
+          budget: ctx.budget ?? c.budget,
           tools: subTools,
           description: desc,
           prompt,

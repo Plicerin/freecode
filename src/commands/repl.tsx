@@ -12,6 +12,10 @@ import { makeGrantStore } from "../config/permission-grants";
 import { VERSION } from "../version";
 import { checkForUpdate, baseVersion, UPDATE_HINT } from "../agent/update-check";
 import { runAgentLoop } from "../agent/loop";
+import { ExecutionBudget, withExecutionBudget } from "../agent/execution-budget";
+import { combineSignals } from "../utils/abort";
+import { snapshotChanges, changedFiles } from "../agent/change-tracker";
+import { resolveChangedVerification } from "../agent/verify";
 import { branch as gitBranch, commitPushPr, issue as ghIssue, prComments } from "./git-workflow";
 import { createAgentTool } from "../tools/agent";
 import { resolveAgentTypes } from "../agent/agent-types";
@@ -1083,8 +1087,9 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
     }
   }, []);
 
-  async function submit(prompt: string, opts?: { skipEcho?: boolean; override?: { provider: ReturnType<typeof buildProvider>; model: string; providerId: string } }): Promise<{ text: string; aborted: boolean; toolCalls: number }> {
+  async function submit(prompt: string, opts?: { budget?: ExecutionBudget; skipEcho?: boolean; override?: { provider: ReturnType<typeof buildProvider>; model: string; providerId: string } }): Promise<{ text: string; aborted: boolean; toolCalls: number }> {
     if (!prompt.trim() || busy) return { text: "", aborted: false, toolCalls: 0 };
+    const executionBudget = opts?.budget ?? new ExecutionBudget(config.executionBudget);
     // A consult runs this same turn machinery but with a DIFFERENT provider/model
     // (the supervisor) and always as a full agent — never gated by plan mode.
     const ov = opts?.override;
@@ -1190,6 +1195,9 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         : vmode === "on" ? resolveQuickVerify(process.cwd())
         : undefined;
       const result = await runAgentLoop({
+        budget: executionBudget,
+        verificationRules: config.verificationRules,
+        acceptanceChecks: config.acceptanceChecks,
         provider: aProvider,
         tools: activeTools,
         systemPrompt,
@@ -1285,6 +1293,8 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             if (/✓ Verified|passed/.test(e.text)) updateConfidence(() => "verified");
             else if (/failed|still failing/i.test(e.text)) updateConfidence(() => "failing");
             setMessages((prev) => [...prev, { id: `vfy-${Date.now()}-${prev.length}`, role: "system", text: e.text! }]);
+          } else if (e.type === "budget" && e.text) {
+            setMessages((prev) => [...prev, { id: `budget-${Date.now()}`, role: "system", text: e.text! }]);
           } else if (e.type === "ledger" && e.ledger) {
             const L = e.ledger;
             // Drive the confidence badge from the real ledger (sticky on read-only turns).
@@ -1339,6 +1349,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         setErrorLine(err instanceof Error ? err.message : String(err));
       }
     } finally {
+      if (!opts?.budget) executionBudget.dispose();
       if (flushTimerRef.current) { clearTimeout(flushTimerRef.current); flushTimerRef.current = null; }
       abortRef.current = null;
       setBusy(false);
@@ -1700,7 +1711,12 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             ? "No verify command configured — DONE will be the model's word, unverified."
             : `DONE is verified with: ${verifyPlan.commands.join(" && ")}.`) +
           "\n  Press esc or run /goal stop to halt." }]);
+        const budget = new ExecutionBudget(config.executionBudget);
+        const goalController = new AbortController();
+        abortRef.current = goalController;
+        const goalSignal = combineSignals(goalController.signal, budget.signal);
         try {
+          const goalBaseline = await snapshotChanges(process.cwd(), goalSignal.signal);
           let completed = 0;
           let verifyFails = 0;  // times the model claimed DONE but the checks failed
           let noProgress = 0;   // consecutive cycles that used no tool (just talked)
@@ -1708,12 +1724,14 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           const MAX_NO_PROGRESS = 2;
           let pendingFailure: { failedCommand: string; output: string } | null = null;
           while (goalActiveRef.current) {
+            budget.check();
             setMessages((prev) => [...prev, { id: `gc-${Date.now()}`, role: "system", text: uncapped ? `${ICON.goal} cycle ${completed + 1}` : `${ICON.goal} cycle ${completed + 1}/${max}` }]);
             const prompt = pendingFailure
               ? goalVerifyFailedPrompt(objective, pendingFailure.failedCommand, pendingFailure.output)
               : goalPrompt(objective, completed);
             pendingFailure = null;
-            const res = await submit(prompt);
+            const res = await submit(prompt, { budget });
+            abortRef.current = goalController;
             completed += 1;
             if (res.aborted) {
               setMessages((prev) => [...prev, { id: `gd-${Date.now()}`, role: "system", text: `${ICON.goal} Goal halted after ${completed} cycle${completed === 1 ? "" : "s"}.` }]);
@@ -1722,15 +1740,34 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             const status = goalStatus(res.text);
 
             if (status === "done") {
-              if (verifyPlan.source === "none") {
+              const finalSnapshot = await snapshotChanges(process.cwd(), goalSignal.signal);
+              const paths = changedFiles(goalBaseline, finalSnapshot);
+              const coverage = resolveChangedVerification(paths, process.cwd(), verifyPlan, "strict", config.verificationRules);
+              if (coverage.uncovered.length || !goalBaseline.complete || !finalSnapshot.complete) {
+                setMessages((prev) => [...prev, { id: `gd-${Date.now()}`, role: "warning", text: `Goal completion remains UNVERIFIED: ${coverage.uncovered.length ? coverage.uncovered.join(", ") : "change tracking was incomplete"}. Configure relevant verificationRules and acceptanceChecks.` }]);
+                break;
+              }
+              const checks = [...(paths.length ? coverage.checks : verifyPlan.commands.length ? [{ ...verifyPlan, cwd: process.cwd() }] : []), ...(config.acceptanceChecks?.length ? [{ commands: config.acceptanceChecks, source: "config" as const, cwd: process.cwd() }] : [])];
+              if (!checks.length) {
                 setMessages((prev) => [...prev, { id: `gd-${Date.now()}`, role: "warning", text:
                   `✓ Model reports DONE after ${completed} cycle${completed === 1 ? "" : "s"} — but there's no verify command, so this is UNVERIFIED (its word, not checked). Add a \`verify\` command to gate future goals.` }]);
                 break;
               }
-              setMessages((prev) => [...prev, { id: `gv-${Date.now()}`, role: "system", text: `${ICON.goal} Model reports DONE — verifying: ${verifyPlan.commands.join(" && ")}…` }]);
-              const v = await runVerify(verifyPlan, process.cwd());
+              setMessages((prev) => [...prev, { id: `gv-${Date.now()}`, role: "system", text: `${ICON.goal} Model reports DONE — verifying: ${checks.map((check) => `${check.cwd}: ${check.commands.join(" && ")}`).join("; ")}…` }]);
+              let v: Awaited<ReturnType<typeof runVerify>> = { ok: true, ranCommands: [], output: "" };
+              for (const check of checks) {
+                budget.check();
+                const result = await runVerify(check, check.cwd, goalSignal.signal, budget);
+                v = { ...result, ranCommands: [...v.ranCommands, ...result.ranCommands.map((command) => `${check.cwd}: ${command}`)] };
+                if (!v.ok) break;
+              }
               if (!goalActiveRef.current) break; // stopped during verification
               if (v.ok) {
+                const afterChecks = await snapshotChanges(process.cwd(), goalSignal.signal);
+                if (!afterChecks.complete || changedFiles(finalSnapshot, afterChecks).length) {
+                  setMessages((prev) => [...prev, { id: `gd-${Date.now()}`, role: "warning", text: "Goal checks changed files or tracking was incomplete; final state remains UNVERIFIED." }]);
+                  break;
+                }
                 setMessages((prev) => [...prev, { id: `gd-${Date.now()}`, role: "system", text: `✓ Goal DONE and VERIFIED — ${v.ranCommands.join(" && ")} passed (${completed} cycle${completed === 1 ? "" : "s"}).` }]);
                 break;
               }
@@ -1759,7 +1796,11 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             }
             // else → next cycle
           }
+        } catch (error) {
+          setErrorLine(error instanceof Error ? error.message : String(error));
         } finally {
+          goalSignal.clear(); budget.dispose();
+          if (abortRef.current === goalController) abortRef.current = null;
           goalActiveRef.current = false; setGoalActive(false);
         }
         break;
@@ -2018,8 +2059,10 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         abortRef.current = controller;
         setBusy(true);
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: `▶ Running workflow "${wf.name}" (${wf.stages.length} stage${wf.stages.length > 1 ? "s" : ""})…` }]);
+        const budget = new ExecutionBudget(config.executionBudget);
         try {
           const res = await runWorkflow(wf, {
+            budget,
             provider, model, tools, permission, promptUser,
             hooks: config.hooks, contextWindow: windowFor(model),
             input: rest.join(" "), cwd: process.cwd(), signal: controller.signal,
@@ -2032,6 +2075,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         } catch (err) {
           setErrorLine(`workflow failed: ${err instanceof Error ? err.message : String(err)}`);
         } finally {
+          budget.dispose();
           setBusy(false);
         }
         break;
@@ -2046,8 +2090,10 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         abortRef.current = controller;
         setBusy(true);
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: "◓ Composing a workflow…" }]);
+        const budget = new ExecutionBudget(config.executionBudget);
+        const combined = combineSignals(controller.signal, budget.signal);
         try {
-          const wf = await composeWorkflow(provider, model, task, process.cwd(), controller.signal);
+          const wf = await composeWorkflow(withExecutionBudget(provider, budget), model, task, process.cwd(), combined.signal);
           logActivity(`ULTRAPLAN composed ${wf.stages.length} stage(s), ${wf.stages.reduce((n, s) => n + s.tasks.length, 0)} task(s) for: ${task.slice(0, 80)}`);
           const plan = wf.stages
             .map((s, i) => `  ${i + 1}. ${s.name ?? `stage ${i + 1}`} — ${s.tasks.map((t) => t.agent ?? "general").join(" ∥ ")}`)
@@ -2055,6 +2101,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text:
             `Plan: ${wf.description}\n${plan}\n▶ Running ${wf.stages.length} stage${wf.stages.length > 1 ? "s" : ""}… (esc to abort)` }]);
           const res = await runWorkflow(wf, {
+            budget,
             provider, model, tools, permission, promptUser,
             hooks: config.hooks, contextWindow: windowFor(model),
             input: task, cwd: process.cwd(), signal: controller.signal,
@@ -2075,6 +2122,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           if (controller.signal.aborted) setMessages((prev) => [...prev, { id: `int-${Date.now()}`, role: "system", text: "⏹ Aborted." }]);
           else setErrorLine(`ultraplan failed: ${err instanceof Error ? err.message : String(err)}`);
         } finally {
+          combined.clear(); budget.dispose();
           setBusy(false);
         }
         break;
@@ -2083,7 +2131,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         const task = arg.trim();
         if (task) {
           try {
-            const job = startBackground(task, { provider: config.provider, model });
+            const job = startBackground(task, { provider: config.provider, model, executionBudget: config.executionBudget });
             setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text:
               `▷ Background job ${job.id} started (pid ${job.pid ?? "?"}). It runs detached — keep working.\n  /bg to list · freecode bg logs ${job.id} to follow.` }]);
           } catch (err) {

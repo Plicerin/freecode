@@ -36,7 +36,7 @@ await build({
   bundle: true,
   platform: "node",
   format: "esm",
-  target: "node18",
+  target: "node20",
   packages: "external", // ink/react/etc. resolve from node_modules at runtime
   outfile: join(root, "dist/main.js"),
   // Only the version is a compile-time constant. NODE_ENV is NOT defined here —
@@ -47,6 +47,10 @@ await build({
 });
 
 const shim = `#!/usr/bin/env node
+if (Number(process.versions.node.split(".")[0]) < 20) {
+  console.error("freecode requires Node.js 20 or newer (found " + process.versions.node + ").");
+  process.exit(1);
+}
 // Force React's production build before anything imports React (see build.mjs).
 if (!process.env.NODE_ENV) process.env.NODE_ENV = "production";
 // Handle a LOAD/eval failure of the bundle (e.g. a missing/mismatched react|ink

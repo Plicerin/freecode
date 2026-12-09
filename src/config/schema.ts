@@ -96,6 +96,14 @@ export const SettingsSchema = z.object({
   trustedProviderOrigins: z.record(z.array(z.string().url())).optional(),
   verify: z.union([z.string(), z.array(z.string())]).optional(),
   verifyMode: z.enum(["off", "on", "strict"]).optional(),
+  verificationRules: z.array(z.object({ files: z.array(z.string().min(1)).min(1), commands: z.array(z.string().min(1)).min(1), cwd: z.string().optional() })).optional(),
+  acceptanceChecks: z.array(z.string().min(1)).optional(),
+  executionBudget: z.object({
+    maxCostUsd: z.number().finite().nonnegative().optional(),
+    maxDurationMs: z.number().int().nonnegative().optional(),
+    maxToolCalls: z.number().int().nonnegative().optional(),
+    maxProviderRequests: z.number().int().nonnegative().optional(),
+  }).optional(),
   memory: MemorySettingsSchema.optional(),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
@@ -119,6 +127,9 @@ export const ResolvedConfigSchema = z.object({
   trustedProviderOrigins: z.record(z.array(z.string().url())).optional(),
   verify: z.union([z.string(), z.array(z.string())]).optional(),
   verifyMode: z.enum(["off", "on", "strict"]).default("on"),
+  verificationRules: SettingsSchema.shape.verificationRules,
+  acceptanceChecks: SettingsSchema.shape.acceptanceChecks,
+  executionBudget: SettingsSchema.shape.executionBudget,
   memory: z.object({
     enabled: z.boolean(),
     provider: z.literal("honcho"),

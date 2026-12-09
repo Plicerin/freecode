@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Project status (2026-12-08): v0.1.14 maintenance review.** The current source includes cold-start retry, broader build-check recognition, provider-gated text-tool parsing, and verified goal completion when project checks exist. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for the current behavior, verification limits, and remaining work.
+> **Project status (2026-12-09): v0.1.15 release.** The current source includes endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task execution budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -30,7 +30,7 @@ npm install -g @vrocket/freecode@latest
 freecode
 ```
 
-This installs the published Node-runnable CLI and puts `freecode` on your PATH. **Upgrade** with `freecode update` or by re-running the command. Requires Node ≥ 18.
+This installs the published Node-runnable CLI and puts `freecode` on your PATH. **Upgrade** with `freecode update` or by re-running the command. Requires Node ≥ 20 (matching the Ink dependency). Older Node versions are rejected before startup.
 
 Enable shared cross-session memory by writing `~/.freecode/settings.json` (Honcho is Tailscale-only, so the machine must be on your tailnet):
 
@@ -97,7 +97,7 @@ Key precedence: `CLI --api-key > .freecode-profile.json > vault > env var`.
 
 For general settings and model selection: `CLI flags > .freecode-profile.json > env vars > ~/.freecode/settings.json > remembered/default values`. API keys follow the separate precedence above. Provider selection prefers a deliberate flag/profile choice, then a usable explicit provider environment flag, then the remembered provider, then key inference. For local endpoints, the remembered address takes precedence over `*_HOST`; `--base-url` or a project profile still wins.
 
-`settings.json` is JSONC (comments and trailing commas allowed) and hot-reloads on save:
+`settings.json` is JSONC (comments and trailing commas allowed). Restart the CLI after changing task settings:
 
 ```jsonc
 // ~/.freecode/settings.json
@@ -152,6 +152,7 @@ freecode --serve --port 50051               # experimental HTTP health placehold
 freecode --provider openai --model gpt-4o   # override provider
 freecode --permission-mode bypass           # skip all prompts
 freecode --thinking                          # enable extended thinking / reasoning
+freecode --print --prompt "fix the tests" --max-cost-usd 2 --max-duration-ms 600000 --max-tool-calls 80 --max-provider-requests 30
 ```
 
 ## Slash commands (REPL)
@@ -251,17 +252,29 @@ Run shell commands on lifecycle events via `hooks` in `~/.freecode/settings.json
 
 ## Verification and confidence
 
-After a turn with successful `FileWrite`/`FileEdit` calls, freecode can run project checks and feed failures back into the agent loop. It attempts the automatic gate at most three times.
+Content snapshots detect new, modified, and deleted project files around potentially mutating tools, including Bash, Agent, and failed commands that wrote files. Pre-existing dirty files count only if their content changes during the task. Observed mutations invalidate earlier passing checks. The automatic gate feeds failures back into the agent loop, with at most three attempts.
 
 - `verifyMode` (settings or `--verify-mode`): `off`, `on` (default), or `strict`.
   - **on:** run a detected quick check such as `typecheck`, `build`, `lint`, `cargo check`, or `go build`.
   - **strict:** run the full detected checks, including tests, or the configured `verify` commands.
   - **off:** disable the automatic gate. `/verify` remains available in the REPL.
 - `/verify` runs full checks on demand. The `verify` setting (string or array) overrides full-check detection for `/verify`, strict mode, and `/goal`; default quick verification uses its own detected plan.
-- `/goal` runs full checks before accepting `GOAL: DONE` and sends failures into another fix cycle. With no verification command, it labels completion unverified. Goals have no cycle cap by default; set `FREECODE_GOAL_MAX` to a positive number for a cap, or use Esc or `/goal stop` to halt.
-- Agent-run checks also count toward the ledger. Tauri/Cargo builds are recognized; later file-tool edits invalidate earlier agent-run check results, and a failing check takes precedence over a passing sibling.
+- `/goal` resolves full checks for all files changed across its cycles before accepting `GOAL: DONE`. Uncovered files prevent verified completion; failed checks trigger another fix cycle. Goals have no cycle cap by default; use execution budgets, `FREECODE_GOAL_MAX`, Esc, or `/goal stop` to bound them.
+- Every changed file needs a relevant passing check. TypeScript coverage uses `tsconfig` files/include/exclude, inherited paths, and build-mode project references. Nearest owning packages select separate checks in a monorepo. Narrowed or unfamiliar commands stay unverified unless an explicit rule describes their coverage.
+- Agent-run checks also count toward the ledger, with the same coverage requirement. Later mutations, including hook edits, invalidate earlier results. Failed checks take precedence over passing siblings. A command that edits source does not verify its own resulting edits.
 
-**Limits:** shell-based edits do not set the automatic gate's changed-file flag. Check relevance uses source extensions under the working directory, not actual import or test coverage; a mixed change set qualifies when at least one source file matches. Standalone HTML/CSS/assets need a relevant check or manual inspection. Passing checks do not establish that the requested behavior works.
+Use explicit rules for assets, framework builds, custom checks, and dependent packages. `files` patterns are relative to the task root; `cwd` must remain within it. Supported patterns are `*`, `**`, `?`, or a directory name; bracket/brace patterns are unsupported. `acceptanceChecks` run at the task root after coverage checks, in automatic verification and goal completion. They must pass but do not themselves declare file coverage.
+
+```jsonc
+{
+  "verificationRules": [
+    { "files": ["web/**"], "cwd": "web", "commands": ["npm run build", "npm run test:smoke"] }
+  ],
+  "acceptanceChecks": ["node scripts/check-task.cjs"]
+}
+```
+
+**Limits:** coverage is declared or inferred check membership, not measured runtime/test coverage or proof of requested behavior. Dependency graph traversal and browser acceptance tests are not automatic. Snapshots omit ignored/generated directories, sensitive files, and symlinks; they cover the task root, not the whole machine. They are bounded to 10,000 files / 64 MiB, and incomplete tracking prevents verified confidence. Git inventories use nonignored files; non-Git projects use a bounded directory walk. Standalone workflows run their tasks with automatic verification off; run relevant checks afterward.
 
 **Provenance ledger.** The verified/observed/believed summary comes from tool and check results:
 
@@ -273,6 +286,29 @@ believed  changed 2 file(s) without running checks — unverified
 
 The confidence badge reports verified, unverified, or failing work. Prose-based overclaim and contradiction warnings were removed in July because their heuristics produced noisy warnings; the factual ledger remains.
 
+## Shared execution budgets
+
+Configure optional limits in user `~/.freecode/settings.json`:
+
+```jsonc
+{
+  "executionBudget": {
+    "maxCostUsd": 2,
+    "maxDurationMs": 600000,
+    "maxToolCalls": 80,
+    "maxProviderRequests": 30
+  }
+}
+```
+
+CLI equivalents are `--max-cost-usd`, `--max-duration-ms`, `--max-tool-calls`, and `--max-provider-requests`. Each supplied flag overrides that setting only. Omitted or zero limits are disabled. Values must be finite and nonnegative; counters and duration require integers. Invalid budget/verification settings fail closed at startup.
+
+Each REPL submission or headless/background task owns one account. Agent descendants, retries, context compaction, and automatic verification share it. A whole `/goal` shares one account across cycles and completion checks. `/workflows` and `/ultraplan` share an account across composition and parallel tasks. Background jobs retain the launching limits but own independent accounts; this is not an account-wide spending cap. Separate utility commands such as `/learn` and manual `/verify` are outside the task account.
+
+Approved tool dispatches (including Agent) and each verification shell command count toward `maxToolCalls`; denied/invalid calls do not. Provider attempts, including retries and compaction, count toward `maxProviderRequests`. Parallel requests reserve estimated input and maximum output cost before starting, reducing output allowance when needed. Limits stop subsequent dispatch and signal cancellation to active work, including pending approvals, provider waits, and retry delays. Exhaustion reports an incomplete task and makes headless runs exit nonzero.
+
+USD is an estimate using the bundled price table and reported usage, with token estimates when usage is missing and fallback pricing for unknown remote models. Local/mock providers cost zero in this account. Pricing, images, provider billing differences, and remote cancellation can make an invoice differ; this is not a billing guarantee. The deadline relies on cooperative cancellation: external tools that ignore the signal, spawned background processes, and remote requests may continue after the agent stops. It is not an OS process sandbox.
+
 ## Local-model compatibility
 
 An empty initial response gets one silent retry. The text-tool parser can recover known calls from content and reasoning streams and deduplicates calls that also arrive in structured form. It defaults on for local/aggregator providers and off for native structured-tool providers; `FREECODE_PARSE_TEXT_TOOL_CALLS=0|1` overrides that choice. Recovered calls pass through the same permission and argument validation as structured calls.
@@ -281,7 +317,7 @@ Use `/scan` to discover Ollama and llama-server endpoints, pick a server and mod
 
 ## Development checks
 
-Use Bun 1.3.13, matching CI. The suite has 947 tests across 139 files; run `bun test --timeout 30000` and `bun run typecheck`. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
+Use Bun 1.3.13, matching CI. The suite has 985 tests across 142 files; run `bun test --timeout 30000` and `bun run typecheck`. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
 
 CI runs on Ubuntu. Windows/macOS CI coverage and keyboard-driven REPL integration tests remain open.
 
@@ -335,7 +371,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-The current package version is **0.1.14**. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+The current package version is **0.1.15**. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 

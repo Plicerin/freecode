@@ -32,6 +32,7 @@ export function startBackground(prompt: string, flags: CliFlags, root?: string):
     prompt,
     cwd,
     provider: config.provider,
+    executionBudget: { maxCostUsd: 0, maxDurationMs: 0, maxToolCalls: 0, maxProviderRequests: 0, ...config.executionBudget },
     model: config.model,
     status: "running",
     startedAt: nowIso(),
@@ -74,7 +75,7 @@ export async function runBackgroundJob(id: string, root?: string): Promise<void>
   updateJob(id, { pid: process.pid }, root);
   // Honour the provider/model the job was started with (the REPL's live choice),
   // not just whatever the default config resolves to.
-  const flags: CliFlags = { provider: job.provider as CliFlags["provider"], model: job.model };
+  const flags: CliFlags = { provider: job.provider as CliFlags["provider"], model: job.model, executionBudget: job.executionBudget };
   const sink = (chunk: string): void => {
     try { appendFileSync(job.logPath, chunk); } catch { /* best-effort log */ }
   };

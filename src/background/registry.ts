@@ -9,10 +9,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import { APP_DIR } from "../utils/paths";
+import type { ExecutionBudgetLimits } from "../agent/execution-budget";
 
 export type BgStatus = "running" | "done" | "failed" | "stopped";
 
 export interface BgJob {
+  executionBudget?: ExecutionBudgetLimits;
   id: string;
   prompt: string;
   cwd: string;

@@ -3,6 +3,7 @@ import { z } from "zod";
 import { getEnv } from "../utils/env";
 import type { Tool } from "./types";
 import { resolve } from "node:path";
+import { abortable } from "../utils/abort";
 import { fileScopeViolation, toolScopeViolation, SENSITIVE_GLOBS } from "../permissions/scope";
 
 // Like Grep, a Glob over a huge tree can stall for a long time (it's the read-only
@@ -34,6 +35,7 @@ export const GlobTool: Tool<z.infer<typeof ArgsSchema>> = {
     const blocked = policy && toolScopeViolation("Glob", args, ctx.cwd, policy);
     if (blocked) return { ok: false, output: "", error: blocked };
     try {
+      ctx.signal?.throwIfAborted();
       const walk = fg(args.pattern, {
         cwd,
         dot: args.dot ?? false,
@@ -44,10 +46,11 @@ export const GlobTool: Tool<z.infer<typeof ArgsSchema>> = {
         followSymbolicLinks: false,
       });
       // Don't let the turn hang on a huge enumeration: cap the wait.
+      let timer: ReturnType<typeof setTimeout> | undefined;
       const matches = await Promise.race([
-        walk,
-        new Promise<null>((r) => setTimeout(() => r(null), globTimeoutMs())),
-      ]);
+        abortable(walk, ctx.signal),
+        new Promise<null>((r) => { timer = setTimeout(() => r(null), globTimeoutMs()); }),
+      ]).finally(() => { if (timer) clearTimeout(timer); });
       if (matches === null) {
         return {
           ok: true,

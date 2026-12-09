@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-08 · **Branch:** `main` · **Source baseline:** `3e6e40a` plus the endpoint-trust/scoped-permission security update · **Package:** `0.1.14`
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `4ab5771` plus the v0.1.15 verification/shared-budget and Node runtime update · **Package:** `0.1.15`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -15,7 +15,9 @@ bun test --timeout 30000
 bun run src/cli.tsx --provider mock
 ```
 
-The automated suite contains **947 tests across 139 files**. The December maintenance update makes the consult-banner and restored-transcript assertions use the active icon set, so they work in ASCII, Unicode, and Nerd Font modes. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
+The automated suite contains **985 tests across 142 files**, including 35 new verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
+
+The December maintenance update makes icon assertions use the active icon set. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 
 Earlier icon-maintenance validation on Windows, 2026-12-08 (before the security regressions below):
 
@@ -25,6 +27,8 @@ Earlier icon-maintenance validation on Windows, 2026-12-08 (before the security 
 | Full suite with `FREECODE_ICONS=unicode` | 906 passed, 0 failed |
 | `tests/consult.test.ts` and `tests/resume-display.test.ts` with `FREECODE_ICONS=nerd` | 11 passed, 0 failed |
 | `bun run typecheck` | Passed, no TypeScript errors |
+
+Release validation on Windows, 2026-12-09: `bun test --timeout 30000` passed all 985 tests across 142 files; `bun run typecheck` passed with no TypeScript errors. These checks use local fixtures and mocked providers, not live billable model requests.
 
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
 
@@ -38,14 +42,19 @@ Approvals contain a frozen snapshot of complete validated arguments, with paged 
 
 Regression coverage: `endpoint-trust.test.ts`, `scoped-permissions.test.ts`, `approval-preview.test.ts`, and `headless-permissions.test.ts`. See the README's endpoint trust and access scopes section for configuration and the shell/hook/MCP boundary.
 
+## Runtime and packaging
+
+The npm CLI requires Node.js 20 or newer, matching Ink 6. Package metadata, the Node build target, startup shim, and installers enforce the same minimum. Version 0.1.15 includes endpoint trust, scoped permissions, verification coverage, and shared execution budgets. Provider/model compatibility and billing estimates retain the limits documented in the README.
+
 ## Current behavior
 
 freecode is a coding agent built with TypeScript, Bun, and Ink/React. It provides an interactive REPL, headless/background runs, provider adapters, file and shell tools, permissions, MCP over stdio, subagents, skills, plugins, workflows, and project-scoped Honcho memory.
 
 - **Providers:** Anthropic, OpenAI-compatible services, Gemini, local servers, and an explicit mock provider. Bedrock and Vertex return unimplemented-provider errors.
-- **Verification:** `verifyMode=on` runs detected quick checks after successful `FileWrite`/`FileEdit` calls; `strict` uses full checks and the configured `verify` override. `/verify` runs full checks on demand. Failed automatic checks feed back into the agent loop, with at most three gate attempts.
+- **Verification:** content snapshots detect shell, file-tool, subagent, and hook mutations, including failed commands that wrote files. Every changed file needs relevant checks: TypeScript input membership, nearest-package plans, or explicit `verificationRules`. Mixed uncovered assets stay unverified. `acceptanceChecks` add task-root checks. `on` uses quick checks, `strict` uses full checks, and failed checks feed back into at most three gate attempts. `/verify` runs full checks on demand.
 - **Agent-run checks:** the ledger recognizes `npm run tauri:build`, `cargo build`, and other build/test/lint commands. A later edit invalidates earlier agent-run check results. Failing checks take precedence over passing siblings in the confidence badge.
-- **Goals:** `/goal` runs full project checks before accepting a model's `GOAL: DONE`. A failure triggers another fix cycle; repeated failures stop the goal. With no verification command, completion carries an explicit unverified notice. The default cycle cap is **0 (uncapped)**; `FREECODE_GOAL_MAX` sets an optional positive cap. Interrupt and no-progress checks still apply.
+- **Goals:** `/goal` checks coverage of all changes across cycles, runs affected full checks and acceptance commands, and refuses verified completion for uncovered files. Failed checks trigger another fix cycle. The default cycle cap is **0 (uncapped)**; `FREECODE_GOAL_MAX` sets an optional positive cap. Interrupt and no-progress checks still apply.
+- **Budgets:** optional `executionBudget` limits estimated USD, wall-clock milliseconds, tool/check calls, and provider requests. Agent descendants, retries, compaction, and verification share the parent account; entire goals and parallel workflows retain one account. Background jobs inherit limits but have separate accounts. Exhaustion cancels cooperative work and makes headless tasks fail. See the README for settings, CLI flags, and accounting limits.
 - **Local startup:** an empty initial response gets one silent retry. A second empty response produces an error. Regression coverage lives in `tests/cold-load-retry.test.ts`.
 - **Tool-call compatibility:** `filterTextToolCalls` parses known text-form calls from content and reasoning streams, removes parsed markup, and deduplicates structured/text twins. Parsing defaults on for local/aggregator providers and off for the native structured-tool providers listed in `text-tool-call.ts`. `FREECODE_PARSE_TEXT_TOOL_CALLS=0|1` overrides the gate. Recovered calls follow the tool permission and schema checks.
 - **Editing:** `FileEdit` accepts `diff` as an alias for `unifiedDiff` and can derive the path from the diff header.
@@ -67,19 +76,20 @@ freecode is a coding agent built with TypeScript, Bun, and Ink/React. It provide
 ## Remaining work
 
 1. **Measure local-model coding capability.** The June handover records an Opus 4.1/OpenRouter Tauri build and failures with 14B Ollama models. The repository has no checked-in follow-up establishing whether Devstral or a coder model served through `llama-server --jinja` can complete the representative task. Those historical observations do not establish current model capability. Record the model, server version, template, request, edits, tool results, final diff, and independent build/test outcome.
-2. **Close verification gaps.** Shell-based edits do not set the automatic gate's changed-file flag. `verifyCoversChanges` checks source extensions under the working directory and accepts a mixed set when at least one file qualifies; it does not establish actual compiler or test coverage. Standalone assets need a relevant check or manual inspection. Passing project checks also cannot establish that the requested behavior works.
+2. **Extend verification integrations.** Content tracking and all-file membership checks have shipped. Add dependency-graph checks, framework-specific asset mapping, and browser acceptance tasks as needed. Custom rules declare coverage; they do not measure it. Snapshots omit ignored/generated/sensitive files and symlinks, are limited to the task root and 10,000 files / 64 MiB, and prevent verified confidence when incomplete. Standalone workflows still need post-run verification. Passing checks cannot establish every requested behavior.
 3. **Add interactive REPL coverage and reduce coupling.** `src/commands/repl.tsx` remains about 3,000 lines. Model filtering/windowing, transcript restoration, paste handling, and approval helpers have tests; keyboard-driven picker and goal orchestration flows need integration coverage.
-4. **Handle long jobs explicitly.** Bash defaults to 120 seconds and accepts `timeoutMs` up to 600,000. Long builds need a larger timeout. Persistent servers/watchers should use `runInBackground:true`.
+4. **Handle long jobs explicitly.** Bash defaults to 120 seconds and accepts `timeoutMs` up to 600,000. Long builds need a larger timeout and sufficient shared budget. Persistent servers/watchers should use `runInBackground:true`. Cancellation is cooperative, and detached processes can outlive a task. USD uses bundled estimated pricing, not an invoice guarantee; utility commands and separate background accounts are outside a running task's account.
 5. **Complete optional integrations as needed.** Bedrock requires SigV4 signing, Vertex requires service-account authentication, and `serve` remains an HTTP health placeholder without gRPC/protobuf streaming. MCP supports stdio; HTTP/SSE transport remains planned.
 
-CI runs typecheck and tests on Ubuntu. A Windows/macOS CI matrix remains open even after local Windows verification. See [ROADMAP.md](ROADMAP.md) for other deferred features and reliability work.
+CI runs typecheck and tests on Ubuntu, plus packed-package smoke checks on Node 20 and 22. A Windows/macOS CI matrix remains open even after local Windows verification. See [ROADMAP.md](ROADMAP.md) for other deferred features and reliability work.
 
 ## Architecture map
 
 | Area | Source |
 |---|---|
 | Streaming, tool execution, retries, verification, ledger | `src/agent/loop.ts` |
-| Verification plan resolution and change-scope heuristic | `src/agent/verify.ts` |
+| Affected-package plans and per-file check membership | `src/agent/verify.ts` |
+| Content-based mutation inventory and shared budget accounting | `src/agent/change-tracker.ts`, `execution-budget.ts` |
 | Text-form tool parsing and provider gate | `src/agent/text-tool-call.ts` |
 | Goal prompts/status; REPL orchestration | `src/agent/goal.ts`, `src/commands/repl.tsx` |
 | Provider requests and streaming | `src/providers/openai-compat.ts`, `anthropic.ts`, `gemini.ts`, `registry.ts` |

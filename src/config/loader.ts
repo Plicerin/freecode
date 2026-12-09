@@ -1,6 +1,7 @@
 import type { Profile } from "./schema";
 import { resolve } from "node:path";
 import { assertProviderEndpointTrusted, endpointOrigin } from "./endpoint-trust";
+import type { ExecutionBudgetLimits } from "../agent/execution-budget";
 import { loadJsoncSettings } from "./settings-jsonc";
 import { loadProfile } from "./profile";
 import { readLastSession, rememberedFor } from "./last-session";
@@ -10,10 +11,12 @@ import {
   type ProviderId,
   type ResolvedConfig,
   type Settings,
+  SettingsSchema,
 } from "./schema";
 import { debug } from "../utils/debug";
 
 export interface CliFlags {
+  executionBudget?: ExecutionBudgetLimits;
   provider?: ProviderId;
   model?: string;
   baseUrl?: string;
@@ -388,6 +391,9 @@ export function loadConfig(opts: LoadOptions): ResolvedConfig {
     trustedProviderOrigins,
     verify: settings.verify,
     verifyMode: opts.flags.verifyMode ?? settings.verifyMode ?? "on",
+    verificationRules: settings.verificationRules,
+    acceptanceChecks: settings.acceptanceChecks,
+    executionBudget: SettingsSchema.shape.executionBudget.parse({ ...settings.executionBudget, ...opts.flags.executionBudget }),
     memory,
     source: {
       provider: providerSource,

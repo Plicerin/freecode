@@ -22,11 +22,13 @@ function Warn($m) { Write-Host $m -ForegroundColor Yellow }
 Info "== freecode installer =="
 
 # --- Node / npm ---
-if (-not (Have npm)) {
+if (-not (Have node) -or -not (Have npm)) {
   Warn "npm (Node.js) not found."
-  Warn "Install Node 18+ from https://nodejs.org  (or: winget install OpenJS.NodeJS.LTS), then re-run this script."
+  Warn "Install Node 20+ from https://nodejs.org  (or: winget install OpenJS.NodeJS.LTS), then re-run this script."
   throw "npm is required"
 }
+$nodeMajor = [int](node -p "process.versions.node.split('.')[0]")
+if ($nodeMajor -lt 20) { throw ("freecode requires Node.js 20 or newer (found " + (node --version) + ").") }
 Ok ("node " + (node --version) + "  npm " + (npm --version))
 
 # --- Install the published package globally ---

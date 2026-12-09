@@ -19,8 +19,13 @@ done
 echo "== freecode installer =="
 
 # --- Node / npm ---
-if ! command -v npm >/dev/null 2>&1; then
-  echo "npm (Node.js) not found. Install Node 18+ from https://nodejs.org (or your package manager), then re-run." >&2
+if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+  echo "npm (Node.js) not found. Install Node 20+ from https://nodejs.org (or your package manager), then re-run." >&2
+  exit 1
+fi
+NODE_MAJOR="$(node -p "process.versions.node.split('.')[0]")"
+if [ "$NODE_MAJOR" -lt 20 ]; then
+  echo "freecode requires Node.js 20 or newer (found $(node --version))." >&2
   exit 1
 fi
 echo "node $(node --version)  npm $(npm --version)"

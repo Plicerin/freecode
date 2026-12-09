@@ -1,6 +1,7 @@
 import type { z } from "zod";
 import type { ToolDefinition, ImagePart } from "../providers/types";
 import type { AccessPolicy } from "../permissions/scope";
+import type { ExecutionBudget } from "../agent/execution-budget";
 
 export type { ToolDefinition } from "../providers/types";
 
@@ -9,6 +10,7 @@ export interface ToolContext {
   signal?: AbortSignal;
   onProgress?: (chunk: string) => void;
   accessPolicy?: AccessPolicy;
+  budget?: ExecutionBudget;
 }
 
 export interface ToolResult {

@@ -16,7 +16,7 @@ const FREE: ModelPrice = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
 /** Conservative blended fallback for unknown remote models. */
 const UNKNOWN_REMOTE: ModelPrice = { input: 3, output: 15 };
 
-const LOCAL_PROVIDERS = new Set(["ollama", "lmstudio", "mock"]);
+const LOCAL_PROVIDERS = new Set(["ollama", "lmstudio", "llama-server", "mock"]);
 
 // Approximate public list prices (USD per 1M tokens). Match by substring so
 // version suffixes (dates, sizes) still resolve. Order matters: most specific

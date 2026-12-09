@@ -18,3 +18,25 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test --timeout 30000
+
+  node-package:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        node: [20, 22]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: ${{ matrix.node }}
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.3.13
+      - run: bun install --frozen-lockfile
+      - run: npm run build
+      - run: npm pack --ignore-scripts --pack-destination "$RUNNER_TEMP"
+      - name: Install and smoke-test the packed release
+        run: |
+          mkdir "$RUNNER_TEMP/package-check"
+          npm install --prefix "$RUNNER_TEMP/package-check" --ignore-scripts --omit=dev "$RUNNER_TEMP"/vrocket-freecode-*.tgz
+          node scripts/smoke-package.mjs "$RUNNER_TEMP/package-check/node_modules/@vrocket/freecode"

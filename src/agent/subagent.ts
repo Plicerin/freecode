@@ -9,11 +9,14 @@ import type { PermissionEngine, ApprovalCallback } from "../permissions/modes";
 import type { HooksConfig } from "../config/schema";
 import { runAgentLoop, type AgentEvent } from "./loop";
 import { toolListToSystemPrompt } from "../tools/registry";
+import type { ExecutionBudget, ExecutionBudgetLimits } from "./execution-budget";
 import type { AgentType } from "./agent-types";
 
 /** Everything a sub-agent run needs except the per-call task. Supplied lazily by
  *  the host (via a getter) so a mid-session provider/model switch is honoured. */
 export interface SubAgentContext {
+  budget?: ExecutionBudget;
+  executionBudget?: ExecutionBudgetLimits;
   cwd?: string;
   provider: Provider;
   model: string;
@@ -55,6 +58,8 @@ export async function runSubAgent(
     : opts.tools;
   const result = await runAgentLoop({
     cwd: opts.cwd,
+    budget: opts.budget,
+    executionBudget: opts.executionBudget,
     provider: opts.provider,
     tools,
     model: opts.model,

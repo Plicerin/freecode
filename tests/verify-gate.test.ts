@@ -40,7 +40,7 @@ describe("auto-verify gate", () => {
       // first verify run fails, second passes — modeled via a command that
       // checks a counter file? simpler: use commands array we swap. Here we
       // fake by exit codes that depend on attempt via a tiny stateful plan.
-      verifyPlan: { commands: ["exit 1"], source: "config" },
+      verifyPlan: { commands: ["exit 1"], source: "config", coverage: ["app.ts"] },
       onEvent: (e) => { if (e.type === "verify") { verifyCalls++; events.push(e); } },
     });
     // exit 1 always fails -> gate retries up to 3 then gives up honestly

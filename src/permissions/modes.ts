@@ -11,6 +11,7 @@ export interface ApprovalRequest {
   readonly argsSummary: string;
   readonly reason?: string;
   readonly cwd?: string;
+  readonly signal?: AbortSignal;
 }
 
 export type ApprovalCallback = (req: ApprovalRequest) => Promise<ApprovalDecision> | ApprovalDecision;
@@ -47,8 +48,8 @@ function argumentsOf(req: ApprovalRequest): Record<string, unknown> {
 }
 
 /** The same complete argument snapshot is used for scope checks and approval. */
-export function createApprovalRequest(tool: string, args: unknown, reason: string, cwd: string): ApprovalRequest {
-  return Object.freeze({ tool, argsSummary: JSON.stringify(args, null, 2), reason, cwd });
+export function createApprovalRequest(tool: string, args: unknown, reason: string, cwd: string, signal?: AbortSignal): ApprovalRequest {
+  return Object.freeze({ tool, argsSummary: JSON.stringify(args, null, 2), reason, cwd, signal });
 }
 
 export function approvalGrantKey(req: ApprovalRequest): string {

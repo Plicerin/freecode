@@ -43,6 +43,10 @@ interface ParsedArgs {
   thinking?: boolean;
   verifyMode?: "off" | "on" | "strict";
   bg?: boolean;
+  maxCostUsd?: number;
+  maxDurationMs?: number;
+  maxToolCalls?: number;
+  maxProviderRequests?: number;
 }
 
 const program = new Command();
@@ -63,6 +67,10 @@ program
   .option("--theme <name>", "dark|light")
   .option("--max-turns <n>", "Maximum agent loop turns", (v) => Number.parseInt(v, 10))
   .option("--max-rpm <n>", "Throttle to N provider requests per minute (MRM; 0 = off)", (v) => Number.parseInt(v, 10))
+  .option("--max-cost-usd <n>", "Shared estimated USD spend limit (0 = off)", Number)
+  .option("--max-duration-ms <n>", "Shared task wall-clock limit in milliseconds (0 = off)", Number)
+  .option("--max-tool-calls <n>", "Shared approved tool/check dispatch limit (0 = off)", Number)
+  .option("--max-provider-requests <n>", "Shared provider request limit including retries/compaction (0 = off)", Number)
   .option("--web-search <provider>", "duckduckgo|tavily|exa|firecrawl")
   .option("--thinking", "Enable extended thinking / reasoning", false)
   .option("--verify-mode <mode>", "off|on|strict (auto-verify after changes)")
@@ -114,6 +122,7 @@ async function main(): Promise<void> {
   await program.parseAsync(process.argv);
   const opts = program.opts<ParsedArgs>();
   const flags: CliFlags = {
+    executionBudget: Object.fromEntries(Object.entries({ maxCostUsd: opts.maxCostUsd, maxDurationMs: opts.maxDurationMs, maxToolCalls: opts.maxToolCalls, maxProviderRequests: opts.maxProviderRequests }).filter(([, value]) => value !== undefined)),
     provider: opts.provider as CliFlags["provider"],
     model: opts.model,
     baseUrl: opts.baseUrl,
@@ -164,12 +173,13 @@ async function main(): Promise<void> {
 
 async function runPrint({ prompt, flags }: { prompt: string; flags: CliFlags }): Promise<void> {
   const { runHeadless } = await import("./agent/headless");
-  await runHeadless({
+  const result = await runHeadless({
     prompt,
     flags,
     sink: (chunk, stream) => (stream === "out" ? process.stdout : process.stderr).write(chunk),
   });
   process.stdout.write("\n");
+  if (!result.ok) process.exitCode = 1;
 }
 
 main().catch((err) => {

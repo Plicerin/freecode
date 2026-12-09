@@ -2,6 +2,7 @@ import { debug } from "./debug";
 import { getEnv, getEnvBool } from "./env";
 
 export interface RetryOptions {
+  signal?: AbortSignal;
   maxRetries?: number;
   baseMs?: number;
   maxMs?: number;
@@ -55,6 +56,7 @@ export async function withRetry<T>(
 
   let attempt = 0;
   while (true) {
+    if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("Aborted");
     try {
       return await fn();
     } catch (err) {
@@ -68,7 +70,12 @@ export async function withRetry<T>(
       const delay = nextRetryDelayMs(err, attempt - 1, baseMs, maxMs, jitter);
       debug.warn(`retry ${attempt} in ${delay}ms`, String(err));
       opts.onRetry?.(attempt, delay, err);
-      await new Promise((r) => setTimeout(r, delay));
+      await new Promise<void>((resolve, reject) => {
+        if (opts.signal?.aborted) { reject(opts.signal.reason); return; }
+        const onAbort = () => { clearTimeout(timer); opts.signal?.removeEventListener("abort", onAbort); reject(opts.signal?.reason); };
+        const timer = setTimeout(() => { opts.signal?.removeEventListener("abort", onAbort); resolve(); }, delay);
+        opts.signal?.addEventListener("abort", onAbort, { once: true });
+      });
     }
   }
 }

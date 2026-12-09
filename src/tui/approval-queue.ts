@@ -24,11 +24,20 @@ export interface ApprovalQueue {
 }
 
 export function createApprovalQueue(onHeadChange: (req: ApprovalRequest | null) => void): ApprovalQueue {
-  const q: Array<{ req: ApprovalRequest; resolve: (d: ApprovalDecision) => void }> = [];
+  const q: Array<{ req: ApprovalRequest; resolve: (d: ApprovalDecision) => void; cleanup(): void }> = [];
   return {
     enqueue(req) {
+      if (req.signal?.aborted) return Promise.resolve("deny");
       return new Promise<ApprovalDecision>((resolve) => {
-        q.push({ req, resolve });
+        const abort = () => {
+          const index = q.indexOf(entry);
+          if (index < 0) return;
+          q.splice(index, 1); entry.cleanup(); resolve("deny");
+          if (index === 0) onHeadChange(q[0]?.req ?? null);
+        };
+        const entry = { req, resolve, cleanup: () => req.signal?.removeEventListener("abort", abort) };
+        req.signal?.addEventListener("abort", abort, { once: true });
+        q.push(entry);
         if (q.length === 1) onHeadChange(req); // first in line — show it now
       });
     },
@@ -37,6 +46,7 @@ export function createApprovalQueue(onHeadChange: (req: ApprovalRequest | null) 
     },
     resolveHead(decision) {
       const head = q.shift();
+      head?.cleanup();
       head?.resolve(decision);
       const next = q[0]?.req ?? null;
       onHeadChange(next);
@@ -44,7 +54,7 @@ export function createApprovalQueue(onHeadChange: (req: ApprovalRequest | null) 
     },
     flush(decision = "deny") {
       const all = q.splice(0, q.length);
-      for (const { resolve } of all) resolve(decision);
+      for (const entry of all) { entry.cleanup(); entry.resolve(decision); }
       onHeadChange(null);
     },
     size() {

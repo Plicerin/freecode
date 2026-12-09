@@ -117,7 +117,10 @@ describe("CLI 101 — agent loop end-to-end", () => {
       [call("FileEdit", { path: "app.js", oldText: "function add(a, b) {\n  return a - b;\n}", newText: "function add(a, b) {\n  return a + b;\n}" })],
       [{ type: "text_delta", delta: "fixed the operator" }],
     ]);
-    const events = await runLoop({ provider, cwd: dir, verifyMode: "on", verifyPlan: { source: "test", commands: ["bun --version"] } });
+    // Exercise the edited function, rather than treating a runtime version as
+    // evidence that the code works. The custom checker declares its input.
+    const check = "node -e \"const fs=require('node:fs');const add=new Function(fs.readFileSync('app.js','utf8')+';return add')();if(add(2,3)!==5)process.exit(1)\"";
+    const events = await runLoop({ provider, cwd: dir, verifyMode: "on", verifyPlan: { source: "config", commands: [check], coverage: ["app.js"] } });
 
     // the file was actually edited on disk, EOL preserved
     const after = readFileSync(join(dir, "app.js"), "utf8");

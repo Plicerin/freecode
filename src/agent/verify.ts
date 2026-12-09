@@ -1,13 +1,24 @@
 import { spawn } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, statSync, realpathSync } from "node:fs";
 import { join, extname, relative, resolve, isAbsolute } from "node:path";
 import os from "node:os";
 import { spawnArgs } from "../tools/bash";
+import { dirname } from "node:path";
+import { parse } from "jsonc-parser";
+import { createRequire } from "node:module";
+import type { ExecutionBudget } from "./execution-budget";
+import { combineSignals } from "../utils/abort";
 
 export interface VerifyPlan {
   commands: string[];
   source: "config" | "detected" | "none";
+  /** Explicit user-declared coverage patterns, relative to this plan's cwd. */
+  coverage?: string[];
 }
+
+export interface VerificationRule { files: string[]; commands: string[]; cwd?: string }
+export interface VerificationCheck extends VerifyPlan { cwd: string }
+export interface VerificationCoverage { checks: VerificationCheck[]; covered: string[]; uncovered: string[] }
 
 /** True when cwd IS the user's home directory. A package.json / Cargo.toml there
  *  is almost always a stray or global one, not the edited artifact's project, so
@@ -25,31 +36,154 @@ export function isHomeDir(cwd: string): boolean {
   }
 }
 
-// Extensions a build / typecheck / test actually compiles or loads. A change
-// confined to files OUTSIDE this set (a self-contained .html game, a loose
-// .css, a .md, an image) is not exercised by such a check, so crediting its
-// pass as verification of that change is a lie.
-const COMPILED_SOURCE_EXT = new Set([
-  ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
-  ".vue", ".svelte", ".astro",
-  ".rs", ".go", ".py", ".rb", ".java", ".kt", ".kts", ".scala", ".clj",
-  ".c", ".cc", ".cpp", ".cxx", ".h", ".hpp", ".cs", ".php", ".swift", ".ex", ".exs",
-]);
-
 function underRoot(root: string, file: string): boolean {
-  const rel = relative(resolve(root), resolve(file));
-  return rel !== "" && !rel.startsWith("..") && !isAbsolute(rel);
+  const rel = relative(resolve(root), resolve(root, file));
+  return rel !== "" && rel !== ".." && !rel.startsWith("..\\") && !rel.startsWith("../") && !isAbsolute(rel);
 }
 
-/** Does the verify command actually exercise the change? True only when at least
- *  one changed file is a compiled/loaded source type UNDER the command's root.
- *  A change of only standalone assets (a self-contained .html, a loose .css/.md/
- *  image) is not compiled by a build/typecheck/test — a passing check says
- *  nothing about it, so the caller must record it UNVERIFIED, not verified.
- *  Empty change set → true (nothing to gate; don't block a no-op). */
-export function verifyCoversChanges(changedPaths: string[], cwd: string): boolean {
-  if (!changedPaths.length) return true;
-  return changedPaths.some((p) => underRoot(cwd, p) && COMPILED_SOURCE_EXT.has(extname(p).toLowerCase()));
+/** Every changed file must belong to a known check's inputs or an explicit
+ * user-declared rule. Empty change sets have nothing to gate. */
+export function verifyCoversChanges(changedPaths: string[], cwd: string, plan = resolveVerify(cwd)): boolean {
+  return changedPaths.every((path) => planCoversFile(plan, cwd, resolve(cwd, path)));
+}
+
+function readJson(path: string): Record<string, any> {
+  try { return parse(readFileSync(path, "utf8")) ?? {}; } catch { return {}; }
+}
+
+/** Bounded glob syntax for declarative coverage: *, **, ?, and directories.
+ * Unsupported bracket/brace patterns fail closed instead of broadening scope. */
+export function matchesCoverage(path: string, pattern: string): boolean {
+  path = path.replace(/\\/g, "/").replace(/^\.\//, "");
+  pattern = pattern.replace(/\\/g, "/").replace(/^\.\//, "");
+  if (/[\[\]{}]/.test(pattern) || pattern.split("/").includes("..") || isAbsolute(pattern)) return false;
+  if (!/[?*]/.test(pattern) && !extname(pattern)) pattern = pattern.replace(/\/$/, "") + "/**";
+  let expression = "";
+  for (let i = 0; i < pattern.length; i++) {
+    const char = pattern[i]!;
+    if (char === "*" && pattern[i + 1] === "*") {
+      i++;
+      if (pattern[i + 1] === "/") { expression += "(?:.*/)?"; i++; }
+      else expression += ".*";
+    } else if (char === "*") expression += "[^/]*";
+    else if (char === "?") expression += "[^/]";
+    else expression += char.replace(/[.+^$()|\\]/g, "\\$&");
+  }
+  return new RegExp(`^${expression}$`).test(path);
+}
+
+interface TsInputs { includes: Array<[string, string]>; excludes: Array<[string, string]>; files?: string[]; configs: string[]; allowJs: boolean; references: string[]; valid: boolean }
+function tsInputs(config: string, seen = new Set<string>()): TsInputs {
+  config = resolve(config);
+  if (seen.has(config) || seen.size > 20 || !existsSync(config)) return { includes: [], excludes: [], configs: [], allowJs: false, references: [], valid: false };
+  seen.add(config);
+  const base = dirname(config);
+  const json = readJson(config);
+  let parent: TsInputs = { includes: [[base, "**/*"]], excludes: [[base, "node_modules/**"], [base, "dist/**"]], configs: [], allowJs: false, references: [], valid: true };
+  if (json.extends) {
+    if (typeof json.extends !== "string") return { ...parent, valid: false };
+    try {
+      let target = json.extends.startsWith(".") || isAbsolute(json.extends) ? resolve(base, json.extends) : createRequire(join(base, "package.json")).resolve(json.extends);
+      if (!existsSync(target) && existsSync(target + ".json")) target += ".json";
+      parent = tsInputs(target, seen);
+    } catch { return { ...parent, valid: false }; }
+  }
+  const configList = [...parent.configs, config];
+  const output = json.compilerOptions?.outDir;
+  return {
+    includes: Array.isArray(json.include) ? json.include.filter((x: unknown) => typeof x === "string").map((x: string) => [base, x] as [string, string]) : parent.includes,
+    excludes: Array.isArray(json.exclude) ? json.exclude.filter((x: unknown) => typeof x === "string").map((x: string) => [base, x] as [string, string]) : [...parent.excludes, ...(typeof output === "string" ? [[base, output + "/**"] as [string, string]] : [])],
+    files: Array.isArray(json.files) ? json.files.map((x: string) => resolve(base, x)) : parent.files,
+    configs: configList,
+    allowJs: json.compilerOptions?.allowJs ?? parent.allowJs,
+    references: Array.isArray(json.references) ? json.references.filter((r: any) => typeof r.path === "string").map((r: any) => resolve(base, extname(r.path) ? r.path : join(r.path, "tsconfig.json"))) : [],
+    valid: parent.valid,
+  };
+}
+
+function expandedCommands(plan: VerifyPlan, cwd: string): string[] {
+  const scripts = readJson(join(cwd, "package.json")).scripts ?? {};
+  return plan.commands.map((command) => {
+    const script = /\b(?:npm|pnpm|yarn|bun)\s+(?:run\s+)?([\w:-]+)/.exec(command)?.[1];
+    return script && typeof scripts[script] === "string" ? scripts[script] as string : command;
+  });
+}
+
+export function planCoversFile(plan: VerifyPlan, cwd: string, path: string): boolean {
+  if (!underRoot(cwd, path) || !plan.commands.length) return false;
+  const rel = relative(cwd, path).replace(/\\/g, "/");
+  if (plan.coverage?.some((pattern) => matchesCoverage(rel, pattern))) return true;
+  const commands = expandedCommands(plan, cwd);
+  for (const command of commands) {
+    if (/^(?:(?:npx|bunx)\s+|(?:bun|pnpm|yarn)\s+exec\s+)?tsc\b/.test(command)) {
+      // A direct source-file invocation ignores tsconfig; custom invocations
+      // need explicit coverage. Build mode alone checks referenced projects.
+      const invocation = /\btsc\b(.*)$/.exec(command)![1]!;
+      if (/[;&|<>`]/.test(invocation)) continue;
+      const project = /(?:--project|-p|--build|-b)\s+["']?([^\s"']+)/.exec(invocation)?.[1];
+      const remaining = invocation.replace(/(?:--project|-p|--build|-b)\s+["']?[^\s"']+["']?/, "");
+      if (/(?:^|\s)[^-\s][^\s]*\.[cm]?tsx?\b/.test(remaining)) continue;
+      let config = resolve(cwd, project && !project.startsWith("-") ? project : "tsconfig.json");
+      try { if (statSync(config).isDirectory()) config = join(config, "tsconfig.json"); } catch { /* missing config fails closed */ }
+      const inputs = tsInputs(config);
+      const accepts = (spec: TsInputs): boolean => {
+        if (!spec.valid) return false;
+        if (spec.configs.includes(path)) return true;
+        if (!/\.[cm]?tsx?$/.test(path) && !(spec.allowJs && /\.[cm]?jsx?$/.test(path))) return false;
+        if (spec.files?.includes(path)) return true;
+        if (spec.files && !readJson(spec.configs[spec.configs.length - 1]!).include) return false;
+        return spec.includes.some(([base, glob]) => matchesCoverage(relative(base, path), glob)) && !spec.excludes.some(([base, glob]) => matchesCoverage(relative(base, path), glob));
+      };
+      if (accepts(inputs) || /(?:^|\s)(?:--build|-b)(?:\s|$)/.test(invocation) && inputs.references.some((reference) => accepts(tsInputs(reference)))) return true;
+    }
+    if (/^cargo\s+(?:check|test|build|clippy)(?:\s+--(?:all-targets|all-features|workspace|locked))*\s*$/.test(command) && (matchesCoverage(rel, "src/**") || /^cargo\s+test\b/.test(command) && matchesCoverage(rel, "tests/**") || ["Cargo.toml", "Cargo.lock", "build.rs"].includes(rel))) return true;
+    if (/^go\s+(?:test|build|vet)\s+\.\/\.\.\.\s*$/.test(command) && (/\.go$/.test(rel) && !rel.startsWith("vendor/") || ["go.mod", "go.sum"].includes(rel))) return true;
+    if (/^(?:(?:bun|npm|pnpm|yarn)\s+(?:run\s+)?test|vitest(?:\s+run)?|jest|pytest(?:\s+-q)?)\s*$/.test(command) && /(^|\/)(test[^/]*\.py|[^/]+\.(test|spec)\.[cm]?[jt]sx?)$/.test(rel)) return true;
+  }
+  return false;
+}
+
+function packageRoot(file: string, cwd: string): string {
+  let directory = dirname(file);
+  while (underRoot(cwd, directory) || directory === resolve(cwd)) {
+    if (["package.json", "Cargo.toml", "go.mod", "pyproject.toml", "Makefile"].some((name) => existsSync(join(directory, name)))) return directory;
+    if (directory === resolve(cwd)) break;
+    directory = dirname(directory);
+  }
+  return resolve(cwd);
+}
+
+export function ruleWorkingDirectory(rule: VerificationRule, cwd: string): string | undefined {
+  const directory = resolve(cwd, rule.cwd ?? ".");
+  if (directory !== resolve(cwd) && !underRoot(cwd, directory)) return undefined;
+  try {
+    const root = realpathSync(cwd), actual = realpathSync(directory);
+    return actual === root || underRoot(root, actual) ? directory : undefined;
+  } catch { return undefined; }
+}
+
+export function resolveChangedVerification(paths: string[], cwd: string, rootPlan: VerifyPlan, mode: "on" | "strict" = "strict", rules: VerificationRule[] = []): VerificationCoverage {
+  cwd = resolve(cwd);
+  const checks = new Map<string, VerificationCheck>();
+  const covered: string[] = [], uncovered: string[] = [];
+  for (const entry of [...new Set(paths.map((path) => resolve(cwd, path)))]) {
+    if (!underRoot(cwd, entry)) { uncovered.push(entry); continue; }
+    const rel = relative(cwd, entry).replace(/\\/g, "/");
+    let matched = false;
+    for (const rule of rules) {
+      const checkCwd = ruleWorkingDirectory(rule, cwd);
+      if (!checkCwd || !rule.commands.length || !rule.files.some((pattern) => matchesCoverage(rel, pattern))) continue;
+      const check: VerificationCheck = { cwd: checkCwd, commands: rule.commands, source: "config", coverage: rule.files };
+      checks.set(JSON.stringify([check.cwd, check.commands]), check); matched = true;
+    }
+    if (!matched) {
+      const root = packageRoot(entry, cwd);
+      const plan = root === cwd ? rootPlan : mode === "on" ? resolveQuickVerify(root) : resolveVerify(root);
+      if (planCoversFile(plan, root, entry)) { const check = { ...plan, cwd: root }; checks.set(JSON.stringify([root, plan.commands]), check); matched = true; }
+    }
+    (matched ? covered : uncovered).push(entry);
+  }
+  return { checks: [...checks.values()], covered, uncovered };
 }
 
 export interface VerifyResult {
@@ -150,9 +284,17 @@ function runOne(command: string, cwd: string, signal?: AbortSignal): Promise<{ c
 }
 
 /** Run the plan's commands in order, stopping at the first failure. */
-export async function runVerify(plan: VerifyPlan, cwd: string, signal?: AbortSignal): Promise<VerifyResult> {
+export async function runVerify(plan: VerifyPlan, cwd: string, signal?: AbortSignal, budget?: ExecutionBudget): Promise<VerifyResult> {
+  const combined = combineSignals(signal, budget?.signal);
+  try { return await runVerifyInner(plan, cwd, combined.signal, budget); }
+  finally { combined.clear(); }
+}
+
+async function runVerifyInner(plan: VerifyPlan, cwd: string, signal?: AbortSignal, budget?: ExecutionBudget): Promise<VerifyResult> {
   const ran: string[] = [];
   for (const command of plan.commands) {
+    budget?.takeTool();
+    if (signal?.aborted) return { ok: false, ranCommands: ran, failedCommand: command, output: "Verification cancelled" };
     ran.push(command);
     const { code, output } = await runOne(command, cwd, signal);
     if (code !== 0) {

@@ -44,3 +44,12 @@ describe("globTimeoutMs (walk wait bound)", () => {
     }
   });
 });
+
+
+it("Glob rejects a canceled task before starting a walk", async () => {
+  const controller = new AbortController();
+  controller.abort(new Error("task cancelled"));
+  const result = await GlobTool.run({ pattern: "**/*.ts" }, { cwd: process.cwd(), signal: controller.signal });
+  expect(result.ok).toBe(false);
+  expect(result.error).toContain("task cancelled");
+});

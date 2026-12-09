@@ -83,6 +83,7 @@ async function run(tools: Tool[], turns: Array<Array<Record<string, unknown>>>):
     model: "x", history: [{ role: "user", content: "do it" }],
     onEvent: (e: AgentEvent) => events.push(e),
     verifyMode: "off", maxTurns: 10, // auto-gate OFF — only the agent's own check exists
+    verificationRules: [{ files: ["f.ts"], commands: ["npm run build"] }],
   } as never);
   return (events.filter((e) => e.type === "ledger").pop()?.ledger) ?? { verified: [], observed: [], believed: [] };
 }

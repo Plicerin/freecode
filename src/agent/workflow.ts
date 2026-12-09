@@ -14,6 +14,8 @@ import { readdirSync, readFileSync, existsSync } from "node:fs";
 import { join } from "node:path";
 import { APP_DIR } from "../utils/paths";
 import { runSubAgent, type SubAgentContext } from "./subagent";
+import { ExecutionBudget, withExecutionBudget } from "./execution-budget";
+import { combineSignals } from "../utils/abort";
 import { getAgentType, resolveAgentTypes } from "./agent-types";
 import { pluginDirs } from "../plugins";
 import { mapWithConcurrency } from "../utils/concurrency";
@@ -107,6 +109,17 @@ export async function runWorkflow(
     onEvent?: (e: WorkflowEvent) => void;
   },
 ): Promise<{ stages: StageResult[]; output: string }> {
+  const budget = ctx.budget ?? new ExecutionBudget(ctx.executionBudget);
+  const combined = combineSignals(ctx.signal, budget.signal);
+  try {
+    const result = await runWorkflowInner(wf, { ...ctx, budget, signal: combined.signal, provider: withExecutionBudget(ctx.provider, budget) });
+    budget.check();
+    return result;
+  }
+  finally { combined.clear(); if (!ctx.budget) budget.dispose(); }
+}
+
+async function runWorkflowInner(wf: Workflow, ctx: Parameters<typeof runWorkflow>[1]): Promise<{ stages: StageResult[]; output: string }> {
   // The workflow-only fields must NOT flow into runSubAgent — it has its own
   // onEvent of a different shape. Keep them as locals and pass only `base` down.
   const { input, onStage, onEvent, concurrency, maxTasks, ...base } = ctx;
@@ -121,6 +134,7 @@ export async function runWorkflow(
   const results: StageResult[] = [];
   let previous = "";
   for (let i = 0; i < wf.stages.length; i++) {
+    ctx.budget?.check();
     if (ctx.signal?.aborted) break;
     const stage = wf.stages[i]!;
     onEvent?.({ type: "stage_start", index: i, name: stage.name, tasks: stage.tasks.length });
@@ -128,6 +142,7 @@ export async function runWorkflow(
     const outputs = await mapWithConcurrency(
       stage.tasks, limit,
       async (task, ti) => {
+        ctx.budget?.check();
         const prompt = task.prompt
           .replace(/\{\{\s*input\s*\}\}/g, input)
           .replace(/\{\{\s*previous\s*\}\}/g, previous);

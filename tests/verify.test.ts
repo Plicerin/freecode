@@ -47,6 +47,8 @@ describe("home-directory guard (the tic-tac-toe trap)", () => {
 
 describe("verifyCoversChanges — a check only verifies files it compiles", () => {
   const root = mkdtempSync(join(tmpdir(), "oc-scope-"));
+  writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { typecheck: "tsc --noEmit" } }));
+  writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ include: ["src/**"] }));
   it("true when a compiled source file under root changed", () => {
     expect(verifyCoversChanges([join(root, "src", "app.ts")], root)).toBe(true);
   });
@@ -59,8 +61,8 @@ describe("verifyCoversChanges — a check only verifies files it compiles", () =
   it("false when the source file is OUTSIDE the check's root", () => {
     expect(verifyCoversChanges([join(tmpdir(), "elsewhere", "app.ts")], root)).toBe(false);
   });
-  it("true when a change set mixes an asset with real source", () => {
-    expect(verifyCoversChanges([join(root, "game.html"), join(root, "src", "main.tsx")], root)).toBe(true);
+  it("false when an uncovered asset is mixed with included source", () => {
+    expect(verifyCoversChanges([join(root, "game.html"), join(root, "src", "main.tsx")], root)).toBe(false);
   });
   it("empty change set is not blocked", () => {
     expect(verifyCoversChanges([], root)).toBe(true);

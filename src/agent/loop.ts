@@ -18,7 +18,11 @@ import { snapshotBeforeToolRun } from "../tools/backup";
 import { getEnv } from "../utils/env";
 import { summarizeConversation } from "./summarize";
 import { runHooks } from "./hooks";
-import { runVerify, verifyCoversChanges, type VerifyPlan } from "./verify";
+import { runVerify, resolveChangedVerification, resolveVerify, resolveQuickVerify, planCoversFile, matchesCoverage, ruleWorkingDirectory, type VerificationRule, type VerifyPlan } from "./verify";
+import { snapshotChanges, changedFiles, type ChangeSnapshot } from "./change-tracker";
+import { ExecutionBudget, withExecutionBudget, type ExecutionBudgetLimits } from "./execution-budget";
+import { abortable, combineSignals } from "../utils/abort";
+import { resolve, relative } from "node:path";
 import { sanitizeToolPairing } from "./sanitize";
 import { redactSecrets } from "../utils/redact";
 import { logActivity } from "../utils/activity";
@@ -31,7 +35,7 @@ export interface TurnLedger {
 }
 
 export interface AgentEvent {
-  type: "text_delta" | "tool_call" | "tool_result" | "thinking_delta" | "usage" | "done" | "error" | "approval_needed" | "compacted" | "verify" | "ledger";
+  type: "text_delta" | "tool_call" | "tool_result" | "thinking_delta" | "usage" | "done" | "error" | "approval_needed" | "compacted" | "verify" | "ledger" | "budget";
   text?: string;
   call?: ToolCall;
   result?: { id: string; output: string; ok: boolean; durationMs: number };
@@ -44,6 +48,10 @@ export interface AgentEvent {
 }
 
 export interface AgentLoopOptions {
+  budget?: ExecutionBudget;
+  executionBudget?: ExecutionBudgetLimits;
+  verificationRules?: VerificationRule[];
+  acceptanceChecks?: string[];
   cwd?: string;
   provider: Provider;
   tools: Tool[];
@@ -93,6 +101,14 @@ function maxOutputTokens(): number {
 }
 
 export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: number; usage: TokenUsage; aborted: boolean; messages: ChatMessage[] }> {
+  const budget = opts.budget ?? new ExecutionBudget(opts.executionBudget);
+  const combined = combineSignals(opts.signal, budget.signal);
+  try { return await runAgentLoopInner({ ...opts, budget, provider: withExecutionBudget(opts.provider, budget), signal: combined.signal }); }
+  finally { combined.clear(); if (!opts.budget) budget.dispose(); }
+}
+
+async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: number; usage: TokenUsage; aborted: boolean; messages: ChatMessage[] }> {
+  const budget = opts.budget!;
   const cwd = opts.cwd ?? process.cwd();
   const tools = opts.tools;
   const maxOut = maxOutputTokens();
@@ -145,7 +161,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
 
   // Auto-verify gate state.
   const verifyMode = opts.verifyMode ?? "off";
-  const verifyEnabled = verifyMode !== "off" && (opts.verifyPlan?.commands.length ?? 0) > 0;
+  const verifyEnabled = verifyMode !== "off";
   const MAX_VERIFY = 3;
   let changed = false; // a file-mutating tool succeeded this task
   let verifyAttempts = 0;
@@ -162,6 +178,22 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
   // an earlier `tests PASS` would mask a later `tests FAIL` and report a false
   // green — the one thing the confidence signal must never do.
   const agentChecks = new Set<string>();
+  const agentCheckPlans = new Map<string, { cwd: string; command: string }>();
+  const gateCovered = new Set<string>();
+  const taskPaths = new Set<string>();
+  let lastSnapshot: ChangeSnapshot | undefined;
+  let trackingIncomplete = false;
+  const observeChanges = async (): Promise<boolean> => {
+    const next = await snapshotChanges(cwd, opts.signal);
+    trackingIncomplete ||= !next.complete;
+    const paths = lastSnapshot ? changedFiles(lastSnapshot, next) : [];
+    lastSnapshot = next;
+    if (!paths.length) return false;
+    for (const path of paths) taskPaths.add(path);
+    changed = true;
+    agentChecks.clear(); agentCheckPlans.clear(); agentCheckFailures.clear(); gateCovered.clear(); verifiedCommands = [];
+    return true;
+  };
   const agentCheckFailures = new Set<string>();
   // Circuit-breaker: stop flailing if tools keep failing with no progress.
   const MAX_TOOL_FAILURES = 8;
@@ -183,7 +215,10 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
   // without tool calls (a clean "done") or the failure circuit-breaker trips. The
   // 8-consecutive-failures breaker + degeneration detection remain the backstops.
   const turnsCapped = opts.maxTurns > 0;
+  try {
+  if (opts.hooks) await observeChanges();
   while (!turnsCapped || turns < opts.maxTurns) {
+    budget.check();
     turns += 1;
     if (opts.signal?.aborted) { aborted = true; break; }
 
@@ -324,6 +359,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
       // Retry only BEFORE the first event (a 429 or a connect/stall timeout at
       // connection time). Once tokens are flowing we don't re-run a partial stream.
       {
+        signal: opts.signal,
         shouldRetry: (err) => !emitted && (isRateLimitError(err) || isRetryable(err)),
         // Surface the wait so an honored Retry-After (which can be tens of seconds)
         // reads as "rate limited, waiting" instead of a frozen spinner.
@@ -386,7 +422,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
 
       // A user interrupt (ESC) surfaces as a throw here — let it propagate so the
       // REPL shows "Interrupted" and drops the turn the user chose to stop.
-      if (opts.signal?.aborted) throw err;
+      if (opts.signal?.aborted && !budget.signal.aborted) throw err;
       // Otherwise the stream FAILED involuntarily (e.g. openai-compat THROWS when
       // its idle watchdog fires mid-stream, AFTER partial output). Don't discard
       // the turn by re-throwing: surface the error and end gracefully so the
@@ -471,31 +507,47 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
     }
 
     if (turnToolCalls.length === 0) {
+      if (lastSnapshot) await observeChanges();
       // The agent is done talking. Earn the "done": if it changed files, run
       // the verify gate; on failure, feed it back and let it self-correct.
       if (verifyEnabled && changed && verifyAttempts < MAX_VERIFY && !opts.signal?.aborted) {
-        const plan = opts.verifyPlan!;
+        const plan = opts.verifyPlan ?? (verifyMode === "strict" ? resolveVerify(cwd) : resolveQuickVerify(cwd));
         // Relevance gate: a build/typecheck/test only VERIFIES a change if it
         // actually compiles/loads a changed file. If every changed file is a
         // standalone asset the check never touches (a self-contained .html game,
         // a loose .css), running it would "pass" while proving nothing about the
         // edit — the tic-tac-toe trap. Refuse to credit it; end honestly unverified.
-        const changedPaths = [...led.wrote, ...led.edited];
-        if (!verifyCoversChanges(changedPaths, cwd)) {
+        const changedPaths = [...taskPaths];
+        const coverage = resolveChangedVerification(changedPaths, cwd, plan, verifyMode === "strict" ? "strict" : "on", opts.verificationRules);
+        verifyUncovered = coverage.uncovered.length > 0 || trackingIncomplete;
+        if (!coverage.checks.length) {
           verifyUncovered = true;
           logActivity(`VERIFY skipped — no changed file is in scope of ${plan.commands.join(" && ")} (changed: ${changedPaths.join(", ")})`);
           opts.onEvent({ type: "verify", text: `⚠ Not verified — \`${plan.commands.join(" && ")}\` doesn't cover the changed file(s). Open/run them to confirm.` });
-          break;
+          if (!(opts.acceptanceChecks?.length)) break;
         }
         verifyAttempts += 1;
-        opts.onEvent({ type: "verify", text: `⏳ Verifying: ${plan.commands.join(" && ")}…` });
-        const res = await runVerify(plan, cwd, opts.signal);
+        opts.onEvent({ type: "verify", text: `⏳ Verifying ${coverage.checks.length} affected project/check group(s)…` });
+        const executed: string[] = [];
+        let res = { ok: true, ranCommands: executed, failedCommand: undefined as string | undefined, output: "" };
+        for (const check of [...coverage.checks, ...(opts.acceptanceChecks?.length ? [{ commands: opts.acceptanceChecks, source: "config" as const, cwd }] : [])]) {
+          const checkResult = await runVerify(check, check.cwd, opts.signal, budget);
+          executed.push(...checkResult.ranCommands.map((command) => `${check.cwd}: ${command}`));
+          if (!checkResult.ok) { res = { ...checkResult, failedCommand: checkResult.failedCommand, ranCommands: executed }; break; }
+        }
         if (opts.signal?.aborted) { aborted = true; break; }
         if (res.ok) {
+          const changedDuringChecks = await observeChanges();
+          if (changedDuringChecks) {
+            verifyUncovered = true;
+            opts.onEvent({ type: "verify", text: "⚠ Checks changed files; their result does not verify the final file state. Review and re-run checks." });
+            break;
+          }
           logActivity(`VERIFY ${res.ranCommands.join(" && ")} → PASS`);
-          opts.onEvent({ type: "verify", text: `✓ Verified — ${res.ranCommands.join(" && ")} passed.` });
+          opts.onEvent({ type: "verify", text: `${verifyUncovered ? "⚠ Checks passed for covered changes; unverified files remain" : "✓ Verified"} — ${res.ranCommands.join(" && ")} passed.${coverage.uncovered.length ? ` Uncovered: ${coverage.uncovered.join(", ")}` : ""}` });
           verifyFailed = false;
           verifiedCommands = res.ranCommands;
+          for (const path of coverage.covered) gateCovered.add(path);
           break;
         }
         logActivity(`VERIFY ${plan.commands.join(" && ")} → FAIL @ ${res.failedCommand}`);
@@ -545,9 +597,9 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
       // change the arguments that eventually execute.
       const argsSummary = JSON.stringify(parsed.data);
       const executionArgs = JSON.parse(argsSummary);
-      const request = createApprovalRequest(tool.name, executionArgs, tool.permission, cwd);
+      const request = createApprovalRequest(tool.name, executionArgs, tool.permission, cwd, opts.signal);
       const resourceKey = approvalGrantKey(request);
-      const approval = await opts.permission.decide(request, opts.promptUser);
+      const approval = await abortable(opts.permission.decide(request, opts.promptUser), opts.signal);
       if (approval === "deny") {
         opts.permission.rememberDenied(request);
         const deniedMsg = opts.permission.checkScope(request) ?? "User denied this tool call.";
@@ -555,6 +607,9 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         opts.onEvent({ type: "tool_result", result: { id: call.id, output: deniedMsg, ok: false, durationMs: 0 } });
         continue;
       }
+      budget.takeTool();
+      const mayMutate = ["Bash", "Agent", "FileWrite", "FileEdit"].includes(tool.name) || tool.permission !== "safe" || !!opts.hooks;
+      if (mayMutate && !lastSnapshot) await observeChanges();
       // PreToolUse hook — can veto the call (non-zero exit blocks it).
       const pre = await runHooks("PreToolUse", opts.hooks, { event: "PreToolUse", tool: tool.name, arguments: executionArgs, cwd }, tool.name, opts.signal);
       if (pre.blocked) {
@@ -574,8 +629,11 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
       // covers FileWrite/FileEdit and any file a Bash command writes (e.g. a raw
       // `node -e "...writeFileSync..."`). Fail-soft; never blocks the tool.
       snapshotBeforeToolRun(tool.name, executionArgs, cwd);
+      budget.check();
+      if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("Aborted");
       const t0 = Date.now();
-      const result = await tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy });
+      const result = await abortable(tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget }), opts.signal);
+      const mutatedByTool = mayMutate ? await observeChanges() : false;
       const durationMs = Date.now() - t0;
       // Scrub secrets from tool output BEFORE it touches the model, transcript,
       // or session log. A `Get-ChildItem Env:` or `cat .env` can spill live keys.
@@ -602,12 +660,13 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         // A new edit invalidates any earlier check outcome — the state it
         // measured no longer exists, so don't carry stale green OR red forward.
         agentChecks.clear();
+        agentCheckPlans.clear(); gateCovered.clear(); verifiedCommands = [];
         agentCheckFailures.clear();
       }
       // Record the action for the provenance ledger (facts, not the model's prose).
       const a = executionArgs as { path?: string; command?: string };
-      if (tool.name === "FileWrite" && result.ok) led.wrote.push(a.path ?? "?");
-      else if (tool.name === "FileEdit" && result.ok) led.edited.push(a.path ?? "?");
+      if (tool.name === "FileWrite" && result.ok) { led.wrote.push(a.path ?? "?"); if (a.path) taskPaths.add(resolve(cwd, a.path)); }
+      else if (tool.name === "FileEdit" && result.ok) { led.edited.push(a.path ?? "?"); if (a.path) taskPaths.add(resolve(cwd, a.path)); }
       else if (tool.name === "FileRead") led.read += 1;
       else if (tool.name === "Bash") {
         const cmd = String(a.command ?? "");
@@ -616,8 +675,8 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
         // actually passed (exit 0). A failing check is real signal the other way.
         const check = recognizeCheckCommand(cmd);
         if (check) {
-          if (result.ok) { agentChecks.add(check); agentCheckFailures.delete(check); logActivity(`CHECK ${check} → PASS (agent-run)`); }
-          else { agentChecks.delete(check); agentCheckFailures.add(check); logActivity(`CHECK ${check} → FAIL (agent-run)`); }
+          if (result.ok && !mutatedByTool) { agentChecks.add(check); agentCheckPlans.set(check, { cwd: resolve(cwd, String(executionArgs.cwd ?? ".")), command: cmd }); agentCheckFailures.delete(check); logActivity(`CHECK ${check} → PASS (agent-run)`); }
+          else if (!result.ok) { agentChecks.delete(check); agentCheckPlans.delete(check); agentCheckFailures.add(check); logActivity(`CHECK ${check} → FAIL (agent-run)`); }
         }
       }
       else if (tool.name === "Glob" || tool.name === "Grep") led.searched += 1;
@@ -667,6 +726,12 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
 
     if (aborted) break;
   }
+  } catch (error) {
+    if (!budget.signal.aborted) throw error;
+    aborted = true;
+    opts.onEvent({ type: "error", error: String((error as Error)?.message ?? error) });
+    messages.splice(0, messages.length, ...sanitizeToolPairing(messages));
+  }
 
   // Exhausted the turn budget (the loop didn't break early via a no-tool-calls
   // "done") — the task is likely unfinished. Surface it instead of ending quietly.
@@ -676,7 +741,11 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
 
   if (verifyFailed && !aborted) {
     opts.onEvent({ type: "verify", text: `⚠ Checks still failing after ${verifyAttempts} attempt(s) — left as-is for you to review.` });
+    opts.onEvent({ type: "error", error: "Verification failed; the task remains incomplete." });
   }
+
+  await runHooks("Stop", opts.hooks, { event: "Stop", turns, aborted, cwd }, undefined, opts.signal);
+  if (lastSnapshot && !opts.signal?.aborted) await observeChanges();
 
   // Provenance ledger: what was Verified (checks passed) / Observed (tools that
   // actually ran) / Believed (asserted but unchecked). Derived from real events.
@@ -704,13 +773,20 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
     // never green. nextConfidence treats a "failing" believed entry as decisive.
     const anyFailed = verifyFailed || agentCheckFailures.size > 0;
     const believed: string[] = [];
-    const changedCount = led.wrote.length + led.edited.length;
+    if (budget.signal.aborted) believed.push("execution budget exhausted — task incomplete and unverified");
+    const changedCount = taskPaths.size;
+    const executedChecks = [...agentCheckPlans.values()];
+    const uncovered = [...taskPaths].filter((path) => !gateCovered.has(path)
+      && !executedChecks.some((check) => planCoversFile({ commands: [check.command], source: "config" }, check.cwd, path))
+      && !(opts.verificationRules ?? []).some((rule) => ruleWorkingDirectory(rule, cwd) && rule.files.some((pattern) => matchesCoverage(relative(cwd, path), pattern))
+        && rule.commands.every((command) => executedChecks.some((check) => check.cwd === resolve(cwd, rule.cwd ?? ".") && check.command.trim() === command.trim()))));
     if (anyFailed) {
       believed.push("checks failing — changes unconfirmed");
-    } else if (changedCount > 0 && !someCheckPassed) {
+    } else if (trackingIncomplete || changedCount > 0 && (!someCheckPassed || uncovered.length > 0 || verifyUncovered)) {
       believed.push(verifyUncovered
-        ? `changed ${changedCount} file(s) the configured check doesn't cover (e.g. a standalone HTML) — unverified; open/run them to confirm`
-        : `changed ${changedCount} file(s) without running checks — unverified`);
+        ? `changed ${changedCount} file(s) the configured checks do not fully cover — unverified; open/run them to confirm`
+        : `changed ${changedCount} file(s) without running checks that cover every change — unverified`);
+      if (trackingIncomplete) believed.push("Change tracking reached a safety limit — unverified");
     }
 
     if (observed.length || verified.length || believed.length) {
@@ -719,8 +795,12 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
     }
   }
 
-  await runHooks("Stop", opts.hooks, { event: "Stop", turns, aborted, cwd }, undefined, opts.signal);
-  opts.onEvent({ type: "done", reason: aborted ? "aborted" : turnsCapped && turns >= opts.maxTurns ? "max_turns" : "end_turn" });
+  if (budget.signal.aborted && !aborted) { aborted = true; opts.onEvent({ type: "error", error: String(budget.signal.reason?.message ?? budget.signal.reason) }); }
+  if (Object.values(budget.limits).some((value) => value && value > 0)) {
+    const usage = budget.summary;
+    opts.onEvent({ type: "budget", text: `Budget: $${usage.costUsd.toFixed(4)} estimated; ${usage.toolCalls} tool/check calls; ${usage.providerRequests} provider requests; ${(usage.elapsedMs / 1000).toFixed(1)}s.` });
+  }
+  opts.onEvent({ type: "done", reason: budget.signal.aborted ? "budget_exhausted" : aborted ? "aborted" : turnsCapped && turns >= opts.maxTurns ? "max_turns" : "end_turn" });
   return { turns, usage: total, aborted, messages };
 }
 

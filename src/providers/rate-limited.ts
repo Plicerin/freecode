@@ -4,6 +4,7 @@
 import type { Provider, ChatRequest, StreamEvent } from "./types";
 import type { RateLimiter } from "../agent/rate-limit";
 import { debug } from "../utils/debug";
+import { abortable } from "../utils/abort";
 
 export class RateLimitedProvider implements Provider {
   readonly name: string;
@@ -23,7 +24,8 @@ export class RateLimitedProvider implements Provider {
   }
 
   async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
-    await this.limiter.acquire();
+    await abortable(this.limiter.acquire(), req.signal);
+    if (req.signal?.aborted) throw req.signal.reason ?? new Error("Aborted");
     debug.log("rate-limited stream", { provider: this.id });
     yield* this.inner.stream(req);
   }
