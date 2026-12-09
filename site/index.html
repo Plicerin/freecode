@@ -1,0 +1,89 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f2f3eb">
+  <meta name="description" content="freecode is an open-source coding agent for your terminal. Choose cloud or local models, control tool permissions, and see the evidence behind every check.">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'none'; object-src 'none'; base-uri 'self'; form-action 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
+  <meta property="og:type" content="website">
+  <meta property="og:title" content="freecode — Your models. Your terminal. Your call.">
+  <meta property="og:description" content="An open-source coding agent with cloud and local providers, explicit permissions, and a factual execution ledger.">
+  <meta property="og:url" content="https://plicerin.github.io/freecode/">
+  <meta name="twitter:card" content="summary">
+  <link rel="canonical" href="https://plicerin.github.io/freecode/">
+  <link rel="icon" href="./assets/bubo.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="./styles.css">
+  <script src="./script.js" defer></script>
+  <title>freecode — Your models. Your terminal. Your call.</title>
+</head>
+<body>
+  <a class="skip-link" href="#main">Skip to content</a>
+  <header class="site-header wrap">
+    <a class="brand" href="./" aria-label="freecode home"><img src="./assets/bubo.svg" alt="" width="36" height="36"><span>freecode<span class="brand-dot">.</span></span></a>
+    <nav aria-label="Main navigation"><a href="#approach">Why freecode</a><a href="#install">Install</a><a class="nav-source" href="https://github.com/Plicerin/freecode">GitHub <span aria-hidden="true">↗</span></a></nav>
+  </header>
+  <main id="main">
+    <section class="hero wrap" aria-labelledby="hero-title">
+      <div class="hero-copy">
+        <p class="eyebrow"><span class="status-dot" aria-hidden="true"></span> OPEN SOURCE. OPEN CHOICE.</p>
+        <h1 id="hero-title">Your models.<br>Your terminal.<br><span class="accent-text">Your call.</span></h1>
+        <p class="hero-description">A coding agent that works where you do. Bring a cloud model or run one locally. Keep control of the tools, the permissions, and the work.</p>
+        <div class="hero-actions"><a class="button button-dark" href="#install">Start building <span aria-hidden="true">↗</span></a><a class="text-link" href="https://github.com/Plicerin/freecode#readme">Read the docs <span aria-hidden="true">→</span></a></div>
+        <p class="hero-note">MIT licensed <span aria-hidden="true">/</span> Local + cloud <span aria-hidden="true">/</span> REPL + headless</p>
+      </div>
+      <div class="hero-terminal">
+        <div class="terminal" aria-label="Illustrative freecode terminal session">
+          <div class="terminal-bar"><span class="terminal-dots" aria-hidden="true"><i></i><i></i><i></i></span><span>~/your-next-project</span><span class="terminal-shell">zsh</span></div>
+          <div class="terminal-content">
+            <p class="terminal-command"><span>$</span> freecode --provider ollama</p>
+            <div class="terminal-welcome"><span class="ascii-owl" aria-hidden="true">(◉‿◉)</span><div><strong>freecode</strong><span>Bubo is ready. Bring your own model.</span></div></div>
+            <p class="terminal-prompt"><span>›</span> Trace the bug. Fix it. Run the checks.</p>
+            <div class="terminal-steps"><p><span>↳ FileRead</span> <span>src/parser.ts</span></p><p><span>↳ FileEdit</span> <span>handle an empty input</span></p><p><span>↳ Bash</span> <span>bun run typecheck</span></p></div>
+            <div class="terminal-ledger"><p><span class="ledger-verified">✓ verified</span> <span>typecheck passed</span></p><p><span class="ledger-observed">· observed</span> <span>edited src/parser.ts</span></p><p><span class="ledger-believed">~ believed</span> <span>runtime behavior needs a test</span></p></div>
+            <p class="terminal-input"><span>›</span> <span class="cursor" aria-hidden="true"></span></p>
+          </div>
+        </div>
+        <div class="terminal-caption"><span class="mono">01 / THE WORK, WITH A PAPER TRAIL</span><span>Illustrative session</span></div>
+      </div>
+    </section>
+    <section class="providers" aria-labelledby="providers-title"><div class="wrap provider-inner"><h2 id="providers-title">CHOOSE YOUR ENGINE</h2><p>Anthropic <span>·</span> OpenAI <span>·</span> Gemini <span>·</span> OpenRouter <span>·</span> DeepSeek <span>·</span> NVIDIA NIM</p><p class="local-providers">Or keep it local <span aria-hidden="true">↳</span> <strong>Ollama / LM Studio / llama.cpp</strong></p></div></section>
+    <section class="approach wrap section-space" id="approach" aria-labelledby="approach-title">
+      <div class="section-heading"><p class="eyebrow">BUILT FOR YOUR WAY OF WORKING</p><h2 id="approach-title">Freedom, with<br>a paper trail.</h2><p>Choosing a model is only the beginning. The useful part is knowing what it actually did.</p></div>
+      <div class="principles">
+        <article class="principle"><span class="principle-number">01</span><div><h3>Switch the model.<br> Keep your workflow.</h3><p>Use cloud APIs or a local server through the same terminal interface. Work interactively, run a headless task, or dispatch a background job.</p><span class="small-tag">One interface. Multiple providers.</span></div><span class="principle-symbol" aria-hidden="true">⇄</span></article>
+        <article class="principle"><span class="principle-number">02</span><div><h3>Give tools a boundary.</h3><p>Project-scoped file access, provider endpoint trust, and complete approval previews help you decide what can run. Choose manual, auto, or explicit bypass mode.</p><a class="inline-link" href="https://github.com/Plicerin/freecode#permissions">Understand permissions <span aria-hidden="true">↗</span></a></div><span class="principle-symbol scope-symbol" aria-hidden="true">⌗</span></article>
+        <article class="principle"><span class="principle-number">03</span><div><h3>Check the work.<br> Keep the evidence.</h3><p>Project checks feed failures back into the agent loop. A factual ledger separates passed checks, observed actions, and work that remains unverified.</p><a class="inline-link" href="https://github.com/Plicerin/freecode#verification-and-confidence">How verification works <span aria-hidden="true">↗</span></a></div><span class="principle-symbol" aria-hidden="true">✓</span></article>
+      </div>
+    </section>
+    <section class="toolkit-section" aria-labelledby="toolkit-title"><div class="wrap section-space"><div class="toolkit-heading"><div><p class="eyebrow">SMALL TERMINAL. ROOM TO GROW.</p><h2 id="toolkit-title">More than a chat box.</h2></div><a class="text-link" href="https://github.com/Plicerin/freecode#slash-commands-repl">Explore the commands <span aria-hidden="true">↗</span></a></div><div class="toolkit-grid">
+      <article><span class="mono">/goal</span><h3>Work toward an outcome.</h3><p>Iterate on a task, run project checks before verified completion, and surface work that cannot be checked.</p></article>
+      <article><span class="mono">/workflows</span><h3>Split the investigation.</h3><p>Dispatch subagents in parallel stages, then bring their findings together. Compose a workflow with /ultraplan.</p></article>
+      <article><span class="mono">/mcp</span><h3>Connect your own tools.</h3><p>Add stdio MCP servers, project skills, and custom slash commands to fit the way your project works.</p></article>
+    </div></div></section>
+    <section class="install wrap section-space" id="install" aria-labelledby="install-title">
+      <div class="install-intro"><p class="eyebrow">MEET YOUR NEXT TERMINAL COMPANION</p><h2 id="install-title">Make yourself<br>at <span class="accent-text">home.</span></h2><p>Install the CLI, choose your provider, and open a project. Bubo will take it from there.</p><div class="install-owl"><img src="./assets/bubo.svg" width="74" height="74" alt="Bubo, the freecode owl"><span class="mono">(◉‿◉)<br><span>your code. your call.</span></span></div></div>
+      <div class="install-box">
+        <div class="install-tabs" role="tablist" aria-label="Installation method"><button role="tab" aria-selected="true" aria-controls="panel-npm" id="tab-npm" tabindex="0">npm</button><button role="tab" aria-selected="false" aria-controls="panel-source" id="tab-source" tabindex="-1">From source</button><button role="tab" aria-selected="false" aria-controls="panel-demo" id="tab-demo" tabindex="-1">Offline demo</button></div>
+        <div class="install-panel" role="tabpanel" id="panel-npm" aria-labelledby="tab-npm" tabindex="0"><div class="code-label"><span>TERMINAL</span><button class="copy-button" data-copy="npm" hidden aria-label="Copy npm installation commands">Copy <span aria-hidden="true">⧉</span></button></div><pre><code id="code-npm">npm install -g @vrocket/freecode
+freecode</code></pre><p>Requires Node.js 18 or newer. Configure a provider through onboarding, then start working.</p></div>
+        <div class="install-panel" role="tabpanel" id="panel-source" aria-labelledby="tab-source" tabindex="0" hidden><div class="code-label"><span>TERMINAL</span><button class="copy-button" data-copy="source" hidden aria-label="Copy source installation commands">Copy <span aria-hidden="true">⧉</span></button></div><pre><code id="code-source">git clone https://github.com/Plicerin/freecode.git
+cd freecode
+bun install --frozen-lockfile
+bun run src/cli.tsx</code></pre><p>Requires Bun. The repository pins Bun 1.3.13 in CI. Use source for the latest repository features.</p></div>
+        <div class="install-panel" role="tabpanel" id="panel-demo" aria-labelledby="tab-demo" tabindex="0" hidden><div class="code-label"><span>TERMINAL</span><button class="copy-button" data-copy="demo" hidden aria-label="Copy offline demo commands">Copy <span aria-hidden="true">⧉</span></button></div><pre><code id="code-demo">npm install -g @vrocket/freecode
+freecode --provider mock</code></pre><p>No API key or model server needed. Mock mode demonstrates the interface with scripted responses.</p></div>
+        <p class="copy-status mono" role="status" aria-live="polite"></p>
+        <div class="install-bottom"><span class="status-dot" aria-hidden="true"></span><span>No bundled model. Bring a provider or run the offline demo.</span></div>
+        <noscript><p class="no-script">See the <a href="https://github.com/Plicerin/freecode#quick-start">quick start</a> for source and offline demo instructions.</p></noscript>
+      </div>
+    </section>
+    <section class="open-note wrap"><span class="mono">OPEN BY DESIGN</span><p>Read the code. Raise an issue.<br>Make it <em>yours.</em></p><a class="button button-outline" href="https://github.com/Plicerin/freecode">View on GitHub <span aria-hidden="true">↗</span></a></section>
+  </main>
+  <footer class="site-footer wrap"><a class="brand" href="./"><img src="./assets/bubo.svg" alt="" width="28" height="28"><span>freecode<span class="brand-dot">.</span></span></a><p>Built in the open by <a href="https://github.com/Plicerin">Plicerin</a>.</p><nav aria-label="Footer navigation"><a href="https://github.com/Plicerin/freecode/blob/main/ROADMAP.md">Roadmap</a><a href="https://github.com/Plicerin/freecode/issues">Issues</a><a href="https://github.com/Plicerin/freecode/blob/main/LICENSE">MIT License</a></nav></footer>
+</body>
+</html>
