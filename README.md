@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Project status (2026-12-09): version 0.1.16.** This version includes patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing, alongside endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
+> **Project status (2026-12-09): npm v0.1.16.** This version includes patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing, alongside endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -452,7 +452,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-The package version is **0.1.16**, including the repository-trust, dependency, subprocess, and Docker changes described above. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+The published package version is **0.1.16**, including the repository-trust, dependency, subprocess, and Docker changes described above. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 

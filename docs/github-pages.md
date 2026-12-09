@@ -54,3 +54,14 @@ The npm release is built from `62fd906`. Version 0.1.15 includes the endpoint-tr
 Validation: 985 tests across 142 files and TypeScript typecheck passed locally. GitHub CI passed the suite/typecheck and clean tarball installations on Node 20 and 22. Package smoke checks exercise startup, budget flags, a mock headless run, and a nonzero exit on budget exhaustion. A leftover Glob timeout that kept Node alive after completion was fixed before publication.
 
 The website defaults to npm installation of 0.1.15 and retains source/mock options. It describes bounded content tracking and inferred/declared verification coverage, not measured test coverage. Cost limits use estimates and cancellation is cooperative. Workflow worktrees, final standalone-workflow verification, universal provider/model compatibility, and guaranteed autonomous task completion remain unsupported claims and are not advertised.
+
+
+## v0.1.16 release reconciliation — 2026-12-09
+
+The published npm release is built from `350a6a1` and tagged `v0.1.16`. It adds patched dependencies, content-bound repository trust and verification/shell command approval, filtered subprocess environments and timeout/tree controls, and opt-in Docker isolation for Bash, verification, hooks, and stdio MCP. The npm tarball SHA-1 is `55b1051c70a3d3e5bf0396fcd1151d65e4343d68`; a clean registry install passed Node startup/mock/budget smoke checks and a zero-vulnerability production audit.
+
+[Release CI](https://github.com/Plicerin/freecode/actions/runs/48364406539) passed the full suite/typecheck/audit, Node 20/22 clean-package checks, and all nine live Docker containment tests plus cleanup. Local Windows validation passed 1,034 tests with nine live Docker tests skipped; Docker is not installed locally. Windows/macOS Docker validation remains open.
+
+The website installs 0.1.16 from npm and keeps source/mock options. The security copy names repository trust and separate verification approval, explicitly describes Docker as opt-in, requires a cached pinned Linux image, and states that the whole mounted project is accessible. It promises project-only host mounts and network denial by default, not confinement of the entire agent, a native Windows sandbox, a network-domain allowlist, or perfect isolation. Bypass still skips trust/tool approvals and file/web scopes; it does not disable a configured Docker sandbox.
+
+Preview checks at 1440px desktop and 390px mobile found no horizontal overflow or clipped security/install copy. All installation tabs selected the correct panel and version, and local anchor targets resolved. The content security policy and assets are unchanged. Deployment and live-site checks follow npm publication so the install instructions point to an available package.

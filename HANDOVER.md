@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `921cf29` plus the v0.1.16 release metadata and documentation update · **Package:** `0.1.16`
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `921cf29` plus the v0.1.16 release metadata and documentation update · **Published package:** `0.1.16`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -34,6 +34,8 @@ Release validation on Windows, 2026-12-09: `bun test --timeout 30000` passed all
 Unreleased hardening validation on Windows, 2026-12-09: **1,016 passed, 0 failed across 145 files** (31 added regressions); typecheck passed; frozen lockfile install made no changes; `bun audit --json` reported no advisories. The Node bundle built successfully; a clean local tarball install passed startup/mock/budget smoke checks on Node 22.23.1 and npm production audit reported zero vulnerabilities. The subsequent CI run at `921cf29` passed the full suite, typecheck, audit, and Node 20/22 package checks.
 
 Docker sandbox validation on Windows, 2026-12-09: **1,034 passed, 9 skipped, 0 failed across 147 files**; typecheck passed. The 18 portable sandbox regressions passed. The Node bundle built and startup/mock/budget smoke passed on Node 22.23.1. The 9 live Docker tests were skipped because Docker is unavailable locally; all nine live containment tests and cleanup passed in [Ubuntu Docker CI at `921cf29`](https://github.com/Plicerin/freecode/actions/runs/48357192944).
+
+Version 0.1.16 was published from release commit `350a6a1` (tag `v0.1.16`). [Release CI](https://github.com/Plicerin/freecode/actions/runs/48364406539) passed the suite/typecheck/audit, all nine live Docker containment tests plus cleanup, and clean package checks on Node 20 and 22. The npm artifact SHA-1 is `55b1051c70a3d3e5bf0396fcd1151d65e4343d68`. A fresh install from the published npm registry passed startup/mock/budget smoke checks on Node 22.23.1 and production audit reported zero vulnerabilities. The website now advertises 0.1.16 and the opt-in Docker boundary.
 
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
 
