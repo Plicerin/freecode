@@ -14,7 +14,7 @@ python -m http.server 4173 --bind 127.0.0.1
 
 Open <http://127.0.0.1:4173/site/>. Relative asset URLs work both here and under GitHub Pages' `/freecode/` project path.
 
-Check desktop and narrow mobile widths, keyboard focus, installation tabs (arrow keys/Home/End), and copy buttons. The npm instructions remain available without JavaScript. With JavaScript disabled, a quick-start link supplies the other installation options. Reduced-motion preferences disable the cursor animation and smooth scrolling. Clipboard access requires a secure context or localhost; failure displays instructions for manual copying.
+Check desktop and narrow mobile widths, keyboard focus, installation tabs (arrow keys/Home/End), and copy buttons. The source instructions remain available without JavaScript. With JavaScript disabled, a quick-start link supplies the other installation options. Reduced-motion preferences disable the cursor animation and smooth scrolling. Clipboard access requires a secure context or localhost; failure displays instructions for manual copying.
 
 The site has no analytics, tracking scripts, cookies, forms, or API calls. Google Fonts supplies Manrope and IBM Plex Mono, so a browser may make requests to Google's font services; fallback fonts work if those requests fail. The content security policy allows local scripts/assets and those font services only.
 
@@ -25,3 +25,21 @@ The repository's Pages publishing source is **GitHub Actions**. `.github/workflo
 The build job has read-only contents access. The deployment job has `pages: write` and `id-token: write`, and uses the `github-pages` environment. Keep deployment restricted to the default branch. No personal token or repository secret is needed by the workflow.
 
 To redeploy, use the **Deploy GitHub Pages** workflow's **Run workflow** action. Inspect the deployment URL and verify the homepage, CSS, JavaScript, and favicon return successfully. If a future custom domain is added, update the canonical URL and Open Graph URL in `site/index.html` as well.
+
+## Claim audit — 2026-12-09
+
+Checked the live page against published source at `1b9a826` and the npm `@vrocket/freecode@0.1.14` tarball, downloaded with scripts disabled. This is a source/artifact audit, not a live evaluation of every provider or model.
+
+| Website claim | Evidence and limits |
+| --- | --- |
+| Cloud and local provider adapters | `src/providers/registry.ts` constructs Anthropic, OpenAI-compatible, and Gemini adapters. Model/server tool-call compatibility varies. Bedrock and Vertex explicitly return unimplemented-provider errors. |
+| Scoped files, endpoint trust, complete approval previews | Present in GitHub main through `src/permissions/scope.ts`, `src/config/endpoint-trust.ts`, and the approval request/renderer. Absent from the npm 0.1.14 bundle. Source installation is the default and the version difference is disclosed. Shell, hooks, and MCP are not confined by file-tool scopes; bypass skips those scopes. |
+| Project verification and ledger | `src/agent/loop.ts` and `verify.ts` run available/configured checks and record tool/check outcomes. At this audit baseline, automatic mutation tracking follows successful FileWrite/FileEdit calls and coverage uses an extension heuristic. Shell edits and mixed changes can escape coverage. A passed command does not prove task correctness. |
+| Goals | The `/goal` branch in `src/commands/repl.tsx` runs available full checks when the model reports DONE; it labels completion unverified when no checks exist. It cannot independently prove every goal criterion. |
+| Workflows and composition | `src/agent/workflow.ts` runs tasks concurrently within sequential stages and validates model-composed JSON. Subagents share files and run with automatic verification off; standalone workflows have no final verification gate. |
+| MCP and extensions | `src/mcp/client.ts` implements stdio JSON-RPC. Skills and custom commands have project loaders. The page promises stdio transport only. |
+| Runtime | npm 0.1.14 declares Node >=18, but its external dependency Ink ^6.0.0 requires Node >=20. The website uses the effective dependency minimum. Package metadata still needs correction in a future package update. Source instructions use CI's Bun 1.3.13. |
+| Mock demo | `src/providers/mock.ts` emits scripted text and can issue a demo Glob call. No model key/server is required; this is not real model reasoning or a promise of zero network traffic. |
+| Terminal illustration | A mock layout, explicitly labeled as such. Removed the invented missing-runtime-test ledger entry; the published ledger does not infer that specific conclusion from a passing typecheck. |
+
+No claim is made for unpublished shared execution budgets, comprehensive per-file verification, isolated agent worktrees, universal model support, or guaranteed autonomous completion. Re-audit the version disclosures when publishing a new npm release or changing the verification implementation.
