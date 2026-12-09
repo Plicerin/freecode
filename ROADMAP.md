@@ -2,7 +2,7 @@
 
 **Historical comparison target:** Anthropic Claude Code v2.1.x, based on its public changelog at the time of the original roadmap. This update checks freecode's source; it does not re-audit the latest Claude Code release.
 **Method:** track implemented foundations and remaining work against repository source and tests. The shipped notes preserve earlier release history; the current snapshot below supersedes their old defaults and status claims.
-**Created:** 2026-06-04 · **Reviewed:** 2026-12-09 · **Source baseline:** `main` at `4ab5771` plus the v0.1.15 verification/shared-budget and Node runtime update · **Package:** `0.1.15`
+**Created:** 2026-06-04 · **Reviewed:** 2026-12-09 · **Source baseline:** `a5cfa0f` plus unreleased dependency and execution hardening · **Published package:** `0.1.15` (hardening below is unreleased)
 
 > **2026-12-08 maintenance review.** The June handover predates later reliability, memory, and UI changes. Cold-start retry, Tauri/Cargo check recognition, workflow concurrency limits, and the manual endpoint picker have shipped. Local-model coding capability still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md).
 
@@ -10,9 +10,10 @@ Track each feature against source and tests. Automated checks cover mocked provi
 
 ## Current verification and priorities
 
-- Suite: **985 tests across 142 files**; typecheck: `bun run typecheck`; CI runtime: **Bun 1.3.13** on Ubuntu. Terminal-dependent assertions use the active icon set.
+- Suite: **1,016 tests across 145 files**; typecheck: `bun run typecheck`; CI runtime: **Bun 1.3.13** on Ubuntu. Terminal-dependent assertions use the active icon set.
 - Verification: quick checks by default, full/configured checks in strict mode and `/goal`, agent-run check tracking, and a factual verified/observed/believed ledger. Prose-based overclaim and contradiction warnings were removed in July (`190c59d`) because they produced noisy warnings.
-- Open priorities: documented local-model edit/build evaluation; dependency-graph and browser verification integrations; keyboard-driven REPL integration tests; Windows/macOS CI.
+- Unreleased hardening: patched dependencies and CI audit; fingerprint-based repository trust plus verification/shell command approval; filtered subprocess environments, foreground deadlines and owned process-tree cleanup; bounded tool/MCP/workflow payloads. See README for limits and explicit credential opt-ins.
+- Open priorities: OS-level filesystem/network/resource containment and stronger background-process ownership; documented local-model edit/build evaluation; dependency-graph and browser verification integrations; keyboard-driven REPL integration tests; Windows/macOS CI.
 - Optional integrations remain unfinished: Bedrock, Vertex, full gRPC serving, and HTTP/SSE MCP transport.
 
 ---
@@ -53,7 +54,7 @@ Agent loop + streaming · tools: Bash, Read/Write/Edit, Glob, Grep, ViewImage, W
 ## Tier B — substantial but lean-feasible
 - [ ] **Richer hooks** — add SessionStart/End, UserPromptSubmit, Notification, SubagentStop, PreCompact + rich outputs (`additionalContext`, `sessionTitle`, `reloadSkills`). *(freecode has 3: Pre/PostToolUse, Stop.)*
 - [~] **Scheduling/automation** — `/goal` runs project checks before accepting DONE, feeds failed checks into fix cycles, and labels completion unverified when no checks exist. The default cycle cap is 0 (uncapped); `FREECODE_GOAL_MAX` sets an optional cap. Esc and `/goal stop` halt it. `/schedule` (cron) and `/loop` remain pending.
-- [~] **Granular permissions** — project-default read/write roots, sensitive-file checks, symlink-aware enforcement, web-origin policies, and metadata-aware approval have shipped. Grants now identify resources or exact calls; only scoped read grants persist. Provider credential endpoints require origin trust, and full approval arguments are paged and escaped. OS sandboxing, richer shell policies, managed/org settings, and keybinding configuration remain open.
+- [~] **Granular permissions** — project-default read/write roots, sensitive-file checks, symlink-aware enforcement, web-origin policies, and metadata-aware approval have shipped. Grants now identify resources or exact calls; only scoped read grants persist. Provider credential endpoints require origin trust, and full approval arguments are paged and escaped. Unreleased source adds content-bound repository trust and exact shell/verification approval, including automatic and goal checks. OS sandboxing, richer shell policies, managed/org settings, and keybinding configuration remain open.
 - [ ] **`AskUserQuestion` tool** — interactive multiple-choice prompting.
 - [~] **Session depth** — [x] `/expand [n]` reveals the full output of a truncated tool result (the transcript shows an 8-line preview; full output lives in context). Pending: prompt history search (Ctrl+R), `/clear`, `/status`, **session-fork `/branch`** (distinct from the git `/branch` already shipped), `/color`/`/theme`.
 - [ ] **LSP integration** — `workspaceSymbol`, language-server ops.
@@ -76,6 +77,8 @@ Agent loop + streaming · tools: Bash, Read/Write/Edit, Glob, Grep, ViewImage, W
   - [x] **search runtime bounds**: grep killed after 60s + `--max-filesize` (`FREECODE_GREP_TIMEOUT_MS`); glob walk-wait capped (`FREECODE_GLOB_TIMEOUT_MS`) — a broad search / plan-mode investigation can't freeze the agent for 16 minutes. Tested.
   - [x] **context-overflow guard** (`loop.ts` + `token-estimate.ts`): estimate the outgoing prompt and stop with a clear error before the provider 400s on a negative `max_tokens` (NIM). Tested.
   - [x] **Shared execution budgets** — optional estimated USD, wall-clock duration, tool/check-call, and provider-request limits. One account spans parent/child agents, goal cycles, workflow composition and parallel tasks, retries, compaction, and automatic checks. CLI/settings support; background jobs retain limits with independent accounts. Reservations bound concurrent estimated spend; cancellation covers approvals, silent providers, and backoff. This is not an invoice guarantee or OS process sandbox.
+- [x] **Execution hardening (unreleased)** — patched Zod/diff and transitive dependencies, removed unused gRPC packages, CI audit, repository trust and command approvals for every verification route, explicit subprocess environment forwarding, timeout ceilings, owned process-tree cleanup, and payload limits. Regression coverage includes real agent-gate/dispatch paths and descendant activity.
+- [ ] **OS containment and process ownership** — restrict approved code's filesystem/network/resource access; own intentional background jobs and handle detached/escaped descendants. Current trust snapshots exclude ignored/generated/sensitive content and installed dependency trees; they are review checkpoints, not complete code attestation.
 - [ ] **Live model behavior evaluations** — add reproducible edit/build tasks with model/server/template/request capture, expected tool behavior, independent checks, and final diffs. Mocked agent-loop regressions already exist, but the repository has no checked-in follow-up settling the handover's Devstral / coder-model-through-`llama-server --jinja` experiment.
 - [x] **Loop/repetition guards** — degeneration detection, an eight-consecutive-executed-tool-failure circuit breaker, and a ten-consecutive-identical-executed-call guard have shipped. Intervening different calls reset the identical-call counter; broader multi-step loops still need behavior evaluation.
 - [~] **Prompt-injection defense** — WebFetch labels fetched content as untrusted data, pins public DNS results, and validates redirects. Web tools now honor confirmation requirements in auto mode; path roots, sensitive-file checks, optional web-origin policies, endpoint credential trust, and complete approvals limit available actions. Adversarial live-model evaluations and an OS sandbox remain open; approved shell, hooks, and MCP code can still operate outside the built-in file/web scopes.
@@ -117,6 +120,7 @@ Verify gate · provenance ledger · factual confidence badge · `/log` activity 
 
 ## Shipped
 
+- **2026-12-09 — Unreleased execution hardening**: dependency fixes; content-bound repository trust and separate verification command approval; filtered child environments, user timeout ceilings and owned-tree cancellation; bounded untrusted payloads and regression tests. Package version remains 0.1.15 pending a separate release.
 - **2026-12-09 — v0.1.15 release**: verification/shared-budget changes and the earlier security protections are packaged together. Corrected the Node.js minimum to 20 in metadata, build output, startup, and installers. Added Node startup regression tests and package smoke checks.
 
 Historical release notes follow. Their test counts and defaults describe those releases; use the current snapshot and handover for present behavior. In particular, the goal cap is now optional, and the overclaim/contradiction warnings no longer exist.

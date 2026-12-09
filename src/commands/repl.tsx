@@ -498,7 +498,7 @@ export async function startRepl(opts: ReplOptions = {}): Promise<void> {
   }
 
   const { McpManager } = await import("../mcp/manager");
-  const mcp = new McpManager();
+  const mcp = new McpManager(config.subprocess);
   await mcp.startAll(config.mcpServers);
 
   const { render } = await import("ink");
@@ -537,6 +537,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   const tools = useMemo(
     () => [
       ...buildToolRegistry({
+        bash: { subprocess: config.subprocess },
         webSearch: {
           tavilyKey: process.env.TAVILY_API_KEY,
           exaKey: process.env.EXA_API_KEY,
@@ -546,7 +547,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       }),
       ...mcpTools,
     ],
-    [config.webSearchProvider, mcpTools],
+    [config.webSearchProvider, config.subprocess, mcpTools],
   );
   // The permission engine holds mutable session state — the "allow always"
   // allowlist. It MUST be one stable instance for the whole session: useMemo is
@@ -1178,7 +1179,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         ? baseTools
         : [...baseTools, createAgentTool(() => ({
             provider: aProvider, model: aModel, tools: baseTools, permission, promptUser,
-            hooks: config.hooks, contextWindow: windowFor(aModel),
+            hooks: config.hooks, subprocess: config.subprocess, contextWindow: windowFor(aModel),
             // Live sub-agent progress: render each interior tool call as a dim,
             // indented line so a long sub-agent run visibly moves (no frozen
             // spinner until the final report).
@@ -1214,7 +1215,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         contextThreshold: config.contextThreshold,
         enablePromptCache: config.enablePromptCache,
         enableExtendedThinking: config.enableExtendedThinking,
-        hooks: config.hooks,
+        hooks: config.hooks, subprocess: config.subprocess,
         restrictedToolNames,
         verifyPlan,
         verifyMode: vmode,
@@ -1757,7 +1758,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
               let v: Awaited<ReturnType<typeof runVerify>> = { ok: true, ranCommands: [], output: "" };
               for (const check of checks) {
                 budget.check();
-                const result = await runVerify(check, check.cwd, goalSignal.signal, budget);
+                const result = await runVerify(check, check.cwd, goalSignal.signal, budget, { permission, promptUser, repositoryRoot: process.cwd(), subprocess: config.subprocess });
                 v = { ...result, ranCommands: [...v.ranCommands, ...result.ranCommands.map((command) => `${check.cwd}: ${command}`)] };
                 if (!v.ok) break;
               }
@@ -2064,7 +2065,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           const res = await runWorkflow(wf, {
             budget,
             provider, model, tools, permission, promptUser,
-            hooks: config.hooks, contextWindow: windowFor(model),
+            hooks: config.hooks, subprocess: config.subprocess, contextWindow: windowFor(model),
             input: rest.join(" "), cwd: process.cwd(), signal: controller.signal,
             onEvent: (e) => {
               const line = workflowEventLine(e);
@@ -2103,7 +2104,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           const res = await runWorkflow(wf, {
             budget,
             provider, model, tools, permission, promptUser,
-            hooks: config.hooks, contextWindow: windowFor(model),
+            hooks: config.hooks, subprocess: config.subprocess, contextWindow: windowFor(model),
             input: task, cwd: process.cwd(), signal: controller.signal,
             onEvent: (e) => {
               const line = workflowEventLine(e);
@@ -2220,10 +2221,12 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: "No verification command found. Set \"verify\" in settings, or add a test/typecheck script." }]);
           break;
         }
+        const controller = new AbortController();
+        abortRef.current = controller;
         setBusy(true);
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: `Verifying (${plan.source}): ${plan.commands.join(" && ")}…` }]);
         try {
-          const res = await runVerify(plan, process.cwd());
+          const res = await runVerify(plan, process.cwd(), controller.signal, undefined, { permission, promptUser, repositoryRoot: process.cwd(), subprocess: config.subprocess });
           updateConfidence(() => (res.ok ? "verified" : "failing"));
           setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: res.ok
             ? `✓ Verified — ${res.ranCommands.join(" && ")} passed.`
@@ -2231,6 +2234,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         } catch (err) {
           setErrorLine(err instanceof Error ? err.message : String(err));
         } finally {
+          if (abortRef.current === controller) abortRef.current = null;
           setBusy(false);
         }
         break;

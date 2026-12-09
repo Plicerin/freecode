@@ -5,7 +5,10 @@ import type { ExecutionBudget } from "../agent/execution-budget";
 
 export type { ToolDefinition } from "../providers/types";
 
+import type { SubprocessPolicy } from "../utils/subprocess";
+
 export interface ToolContext {
+  subprocess?: SubprocessPolicy;
   cwd: string;
   signal?: AbortSignal;
   onProgress?: (chunk: string) => void;

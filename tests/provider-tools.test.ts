@@ -64,7 +64,7 @@ describe("zodToJsonSchema", () => {
     }));
     const props = s.properties as Record<string, Record<string, unknown>>;
     expect(props.a!.description).toBe("desc after optional");
-    expect(props.n).toEqual({ type: "integer", description: "cap" }); // unwrapped, not {type:"string"}
+    expect(props.n).toEqual({ type: "integer", description: "cap", default: 50, minimum: Number.MIN_SAFE_INTEGER, maximum: Number.MAX_SAFE_INTEGER }); // Zod 4 safe-integer bounds and default are preserved
     expect(s.required).toBeUndefined(); // both optional/defaulted → nothing required
   });
 

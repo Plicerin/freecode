@@ -1,3 +1,4 @@
+import { createPermissionEngine } from "../src/permissions/modes";
 import { describe, it, expect } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import os, { tmpdir } from "node:os";
@@ -71,12 +72,12 @@ describe("verifyCoversChanges — a check only verifies files it compiles", () =
 
 describe("runVerify", () => {
   it("passes when all commands exit 0", async () => {
-    const r = await runVerify({ commands: ["exit 0", "exit 0"], source: "config" }, process.cwd());
+    const r = await runVerify({ commands: ["exit 0", "exit 0"], source: "config" }, process.cwd(), undefined, undefined, { permission: createPermissionEngine("bypass"), promptUser: () => "deny" });
     expect(r.ok).toBe(true);
     expect(r.ranCommands.length).toBe(2);
   }, 30000);
   it("stops at the first failing command", async () => {
-    const r = await runVerify({ commands: ["exit 0", "exit 2", "exit 0"], source: "config" }, process.cwd());
+    const r = await runVerify({ commands: ["exit 0", "exit 2", "exit 0"], source: "config" }, process.cwd(), undefined, undefined, { permission: createPermissionEngine("bypass"), promptUser: () => "deny" });
     expect(r.ok).toBe(false);
     expect(r.failedCommand).toBe("exit 2");
     expect(r.ranCommands).toEqual(["exit 0", "exit 2"]);

@@ -388,6 +388,7 @@ export function loadConfig(opts: LoadOptions): ResolvedConfig {
     mcpServers: settings.mcpServers,
     hooks: settings.hooks,
     permissions: settings.permissions,
+    subprocess: settings.subprocess,
     trustedProviderOrigins,
     verify: settings.verify,
     verifyMode: opts.flags.verifyMode ?? settings.verifyMode ?? "on",

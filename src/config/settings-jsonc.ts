@@ -17,12 +17,12 @@ export function loadJsoncSettings(path: string = SETTINGS_PATH): Settings {
   const data = parseJsonc(raw, errors, { allowTrailingComma: true, disallowComments: false });
   if (errors.length > 0) {
     debug.warn(`jsonc parse errors in ${path}`, errors.map((e) => e.error));
-    if (/"(?:executionBudget|verificationRules|acceptanceChecks)"\s*:/.test(raw)) throw new Error(`Invalid execution budget or verification JSONC in ${path}. Refusing to run with disabled safeguards.`);
+    if (/"(?:executionBudget|verificationRules|acceptanceChecks|subprocess|permissions|trustedProviderOrigins)"\s*:/.test(raw)) throw new Error(`Invalid security, execution budget or verification JSONC in ${path}. Refusing to run with disabled safeguards.`);
   }
   const result = SettingsSchema.safeParse(data ?? {});
   if (!result.success) {
-    if (data?.executionBudget !== undefined || data?.verificationRules !== undefined || data?.acceptanceChecks !== undefined) {
-      throw new Error(`Invalid execution budget or verification settings in ${path}. Refusing to run with disabled safeguards.`);
+    if (data?.executionBudget !== undefined || data?.verificationRules !== undefined || data?.acceptanceChecks !== undefined || data?.subprocess !== undefined || data?.permissions !== undefined || data?.trustedProviderOrigins !== undefined) {
+      throw new Error(`Invalid security, execution budget or verification settings in ${path}. Refusing to run with disabled safeguards.`);
     }
     debug.warn(`settings validation failed for ${path}`, result.error.flatten());
     return {};

@@ -43,7 +43,7 @@ export type Profile = z.infer<typeof ProfileSchema>;
 export const McpServerSchema = z.object({
   command: z.string().min(1),
   args: z.array(z.string()).optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   /** Skip this server without deleting its config. */
   disabled: z.boolean().optional(),
 });
@@ -68,7 +68,7 @@ export const HookSchema = z.object({
   timeoutMs: z.number().int().positive().max(600_000).optional(),
 });
 export type HookConfig = z.infer<typeof HookSchema>;
-export const HooksSchema = z.record(z.array(HookSchema)); // keyed by event name
+export const HooksSchema = z.record(z.string(), z.array(HookSchema)); // keyed by event name
 export type HooksConfig = z.infer<typeof HooksSchema>;
 
 export const PermissionScopesSchema = z.object({
@@ -78,7 +78,13 @@ export const PermissionScopesSchema = z.object({
   allowSensitiveFiles: z.boolean().optional(),
 });
 
+export const SubprocessSchema = z.object({
+  inheritEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(100).optional(),
+  timeoutMs: z.number().int().positive().max(600_000).optional(),
+});
+
 export const SettingsSchema = z.object({
+  subprocess: SubprocessSchema.optional(),
   model: z.string().min(1).optional(),
   permissionMode: PermissionModeSchema.optional(),
   webSearchProvider: WebSearchProviderSchema.optional(),
@@ -89,11 +95,11 @@ export const SettingsSchema = z.object({
   maxRequestsPerMinute: z.number().int().nonnegative().optional(),
   enablePromptCache: z.boolean().optional(),
   enableExtendedThinking: z.boolean().optional(),
-  extraEnv: z.record(z.string()).optional(),
-  mcpServers: z.record(McpServerSchema).optional(),
+  extraEnv: z.record(z.string(), z.string()).optional(),
+  mcpServers: z.record(z.string(), McpServerSchema).optional(),
   hooks: HooksSchema.optional(),
   permissions: PermissionScopesSchema.optional(),
-  trustedProviderOrigins: z.record(z.array(z.string().url())).optional(),
+  trustedProviderOrigins: z.record(z.string(), z.array(z.string().url())).optional(),
   verify: z.union([z.string(), z.array(z.string())]).optional(),
   verifyMode: z.enum(["off", "on", "strict"]).optional(),
   verificationRules: z.array(z.object({ files: z.array(z.string().min(1)).min(1), commands: z.array(z.string().min(1)).min(1), cwd: z.string().optional() })).optional(),
@@ -109,6 +115,7 @@ export const SettingsSchema = z.object({
 export type Settings = z.infer<typeof SettingsSchema>;
 
 export const ResolvedConfigSchema = z.object({
+  subprocess: SubprocessSchema.optional(),
   provider: ProviderIdSchema,
   baseUrl: z.string().url().optional(),
   apiKey: z.string().optional(),
@@ -121,10 +128,10 @@ export const ResolvedConfigSchema = z.object({
   maxRequestsPerMinute: z.number().int().nonnegative().default(0), // 0 = unthrottled
   enablePromptCache: z.boolean().default(true),
   enableExtendedThinking: z.boolean().default(false),
-  mcpServers: z.record(McpServerSchema).optional(),
+  mcpServers: z.record(z.string(), McpServerSchema).optional(),
   hooks: HooksSchema.optional(),
   permissions: PermissionScopesSchema.optional(),
-  trustedProviderOrigins: z.record(z.array(z.string().url())).optional(),
+  trustedProviderOrigins: z.record(z.string(), z.array(z.string().url())).optional(),
   verify: z.union([z.string(), z.array(z.string())]).optional(),
   verifyMode: z.enum(["off", "on", "strict"]).default("on"),
   verificationRules: SettingsSchema.shape.verificationRules,

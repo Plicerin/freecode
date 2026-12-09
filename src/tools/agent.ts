@@ -63,6 +63,7 @@ export function createAgentTool(getCtx: () => AgentToolContext): Tool {
           ...c,
           cwd: ctx.cwd,
           budget: ctx.budget ?? c.budget,
+          subprocess: ctx.subprocess ?? c.subprocess,
           tools: subTools,
           description: desc,
           prompt,

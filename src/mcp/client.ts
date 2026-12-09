@@ -1,4 +1,5 @@
-import { spawn, type ChildProcess } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { spawnSubprocess, terminateSubprocess, type SubprocessPolicy } from "../utils/subprocess";
 import { debug } from "../utils/debug";
 
 export interface McpToolDef {
@@ -8,6 +9,7 @@ export interface McpToolDef {
 }
 
 export interface McpClientOptions {
+  subprocess?: SubprocessPolicy;
   name: string;
   command: string;
   args?: string[];
@@ -49,8 +51,9 @@ export class McpClient {
 
   /** Spawn the server and perform the MCP initialize handshake. */
   async start(timeoutMs = 15_000): Promise<void> {
-    const proc = spawn(this.opts.command, this.opts.args ?? [], {
-      env: { ...process.env, ...(this.opts.env ?? {}) },
+    const proc = spawnSubprocess(this.opts.command, this.opts.args ?? [], {
+      env: this.opts.env,
+      policy: this.opts.subprocess,
       cwd: this.opts.cwd,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -97,10 +100,10 @@ export class McpClient {
   }
 
   async close(): Promise<void> {
-    if (!this.proc || this.closed) return;
+    if (!this.proc) return;
     this.closed = true;
     try { this.proc.stdin?.end(); } catch { /* ignore */ }
-    try { this.proc.kill(); } catch { /* ignore */ }
+    await terminateSubprocess(this.proc);
   }
 
   private failAll(err: Error): void {
@@ -110,6 +113,13 @@ export class McpClient {
   }
 
   private onData(chunk: string): void {
+    if (this.closed) return;
+    if (Buffer.byteLength(this.buffer, "utf8") + Buffer.byteLength(chunk, "utf8") > 8 * 1024 * 1024) {
+      this.buffer = "";
+      this.failAll(new Error("MCP message exceeded the 8 MiB safety limit"));
+      if (this.proc) void terminateSubprocess(this.proc);
+      return;
+    }
     this.buffer += chunk;
     let idx: number;
     while ((idx = this.buffer.indexOf("\n")) >= 0) {

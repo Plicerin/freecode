@@ -1,4 +1,6 @@
-import { spawn } from "node:child_process";
+import { spawnSubprocess, type SubprocessPolicy } from "../utils/subprocess";
+import { executionApproval, type ExecutionSecurity } from "../permissions/repository-trust";
+import { redactSecrets } from "../utils/redact";
 import { existsSync, readFileSync, statSync, realpathSync } from "node:fs";
 import { join, extname, relative, resolve, isAbsolute } from "node:path";
 import os from "node:os";
@@ -7,7 +9,7 @@ import { dirname } from "node:path";
 import { parse } from "jsonc-parser";
 import { createRequire } from "node:module";
 import type { ExecutionBudget } from "./execution-budget";
-import { combineSignals } from "../utils/abort";
+import { combineSignals, createDeadline } from "../utils/abort";
 
 export interface VerifyPlan {
   commands: string[];
@@ -264,39 +266,49 @@ export function resolveQuickVerify(cwd: string, configQuick?: string | string[])
   return { commands: [], source: "none" };
 }
 
-function runOne(command: string, cwd: string, signal?: AbortSignal): Promise<{ code: number; output: string }> {
+function runOne(command: string, cwd: string, signal?: AbortSignal, policy?: SubprocessPolicy): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
-    let child: ReturnType<typeof spawn>;
+    const deadline = createDeadline(signal, policy?.timeoutMs ?? 120000);
+    const finish = (result: { code: number; output: string }) => { deadline.clear(); resolve({ ...result, code: deadline.signal.aborted ? 1 : result.code, output: redactSecrets(result.output + (deadline.timedOut() ? "\nVerification timed out." : "")).text }); };
+    let child: ReturnType<typeof spawnSubprocess>;
     try {
       const inv = spawnArgs(command);
-      child = spawn(inv.file, inv.args, { shell: inv.useShell, cwd, signal });
+      child = spawnSubprocess(inv.file, inv.args, { shell: inv.useShell, cwd, signal: deadline.signal, policy, stdio: ["ignore", "pipe", "pipe"] });
     } catch (e) {
-      return resolve({ code: 1, output: String(e) });
+      return finish({ code: 1, output: String(e) });
     }
     let output = "";
     const cap = 200_000;
     const onData = (b: Buffer) => { if (output.length < cap) output += b.toString("utf8"); };
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
-    child.on("error", (e) => resolve({ code: 1, output: output + String(e) }));
-    child.on("close", (code) => resolve({ code: code ?? 0, output }));
+    child.on("error", (e) => finish({ code: 1, output: output + String(e) }));
+    child.on("close", (code) => finish({ code: code ?? 1, output }));
   });
 }
 
 /** Run the plan's commands in order, stopping at the first failure. */
-export async function runVerify(plan: VerifyPlan, cwd: string, signal?: AbortSignal, budget?: ExecutionBudget): Promise<VerifyResult> {
+export async function runVerify(plan: VerifyPlan, cwd: string, signal?: AbortSignal, budget?: ExecutionBudget, security?: ExecutionSecurity): Promise<VerifyResult> {
   const combined = combineSignals(signal, budget?.signal);
-  try { return await runVerifyInner(plan, cwd, combined.signal, budget); }
+  try { return await runVerifyInner(plan, cwd, combined.signal, budget, security); }
   finally { combined.clear(); }
 }
 
-async function runVerifyInner(plan: VerifyPlan, cwd: string, signal?: AbortSignal, budget?: ExecutionBudget): Promise<VerifyResult> {
+async function runVerifyInner(plan: VerifyPlan, cwd: string, signal?: AbortSignal, budget?: ExecutionBudget, security?: ExecutionSecurity): Promise<VerifyResult> {
   const ran: string[] = [];
   for (const command of plan.commands) {
+    if (!security) return { ok: false, ranCommands: ran, failedCommand: command, output: "Verification requires repository trust and command approval context; nothing ran." };
+    try {
+      const approval = await executionApproval(command, cwd, security, signal);
+      if (!await approval.valid()) return { ok: false, ranCommands: ran, failedCommand: command, output: "Repository contents or execution directory changed during approval; request approval again." };
+    } catch (error) {
+      if (signal?.aborted) throw error;
+      return { ok: false, ranCommands: ran, failedCommand: command, output: String((error as Error).message ?? error) };
+    }
     budget?.takeTool();
     if (signal?.aborted) return { ok: false, ranCommands: ran, failedCommand: command, output: "Verification cancelled" };
     ran.push(command);
-    const { code, output } = await runOne(command, cwd, signal);
+    const { code, output } = await runOne(command, cwd, signal, security.subprocess);
     if (code !== 0) {
       return { ok: false, ranCommands: ran, failedCommand: command, output };
     }

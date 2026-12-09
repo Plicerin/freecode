@@ -132,6 +132,21 @@ describe("content snapshots", () => {
 });
 
 describe("actual mutations drive the automatic gate", () => {
+  test("automatic verification cannot bypass command approval after an approved edit", async () => {
+    const cwd = project(); const prompts: string[] = [];
+    const tool: Tool = { name: "Bash", description: "", permission: "danger", schema: z.object({ command: z.string() }), async run() { writeFileSync(join(cwd, "src", "a.ts"), "export const a = 2;"); return { ok: true, output: "edited" }; } };
+    const check = "node -e \"require('node:fs').writeFileSync('check-executed','yes')\"";
+    const { events, ledger } = await run(cwd, tool, ["edit"], {
+      permission: createPermissionEngine("auto", { cwd }),
+      promptUser: (req) => { prompts.push(req.tool); return req.tool === "RepositoryTrust" || JSON.parse(req.argsSummary).command === "edit" ? "allow" : "deny"; },
+      verifyPlan: { commands: [check], source: "config", coverage: ["src/**"] },
+    });
+    expect(prompts.filter((name) => name === "Bash")).toHaveLength(2);
+    expect(() => readFileSync(join(cwd, "check-executed"))).toThrow();
+    expect(events.some((event) => event.type === "verify" && event.text?.startsWith("✓ Verified"))).toBe(false);
+    expect(ledger?.verified).toEqual([]);
+  }, 30000);
+
   test("a real shell edit triggers verification without FileWrite/FileEdit", async () => {
     const cwd = project();
     const command = "node -e \"require('node:fs').writeFileSync('src/a.ts','export const a = 2;')\"";
@@ -176,7 +191,7 @@ describe("actual mutations drive the automatic gate", () => {
   test("verification commands share the tool budget", async () => {
     const budget = new ExecutionBudget({ maxToolCalls: 1 });
     try {
-      await expect(runVerify({ commands: ["exit 0", "exit 0"], source: "config" }, process.cwd(), budget.signal, budget)).rejects.toThrow(/tool calls/);
+      await expect(runVerify({ commands: ["exit 0", "exit 0"], source: "config" }, process.cwd(), budget.signal, budget, { permission: createPermissionEngine("bypass"), promptUser: () => "deny" })).rejects.toThrow(/tool calls/);
       expect(budget.summary.toolCalls).toBe(1);
     } finally { budget.dispose(); }
   }, 30000);

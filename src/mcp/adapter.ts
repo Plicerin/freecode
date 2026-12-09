@@ -4,7 +4,7 @@ import type { McpClient, McpToolDef } from "./client";
 
 // MCP servers validate their own arguments, so we accept any object and pass
 // it through. The real schema is advertised to the model via `parameters`.
-const PASSTHROUGH = z.record(z.unknown());
+const PASSTHROUGH = z.record(z.string(), z.unknown());
 
 /** Tool/function names must be [a-zA-Z0-9_-], max 64 chars (OpenAI's limit). */
 export function sanitizeName(s: string): string {

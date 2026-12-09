@@ -1,4 +1,4 @@
-import { spawn } from "node:child_process";
+import { spawnSubprocess, type SubprocessPolicy } from "../utils/subprocess";
 import { spawnArgs } from "../tools/bash";
 import { debug } from "../utils/debug";
 import type { HooksConfig } from "../config/schema";
@@ -20,7 +20,7 @@ interface RunResult {
 const MAX_HOOK_OUTPUT = 64 * 1024;
 const DEFAULT_HOOK_TIMEOUT_MS = 30_000;
 
-function runOne(command: string, payload: unknown, timeoutMs: number, cwd?: string, signal?: AbortSignal): Promise<RunResult> {
+function runOne(command: string, payload: unknown, timeoutMs: number, cwd?: string, signal?: AbortSignal, policy?: SubprocessPolicy): Promise<RunResult> {
   return new Promise((resolve) => {
     const watch = createDeadline(signal, timeoutMs);
     let settled = false;
@@ -32,10 +32,10 @@ function runOne(command: string, payload: unknown, timeoutMs: number, cwd?: stri
         ? { code: 1, stdout: result.stdout, stderr: `Hook timed out after ${timeoutMs}ms` }
         : result);
     };
-    let child: ReturnType<typeof spawn>;
+    let child: ReturnType<typeof spawnSubprocess>;
     try {
       const inv = spawnArgs(command);
-      child = spawn(inv.file, inv.args, { shell: inv.useShell, signal: watch.signal, cwd });
+      child = spawnSubprocess(inv.file, inv.args, { shell: inv.useShell, signal: watch.signal, cwd, policy });
     } catch (e) {
       return finish({ code: 1, stdout: "", stderr: String(e) });
     }
@@ -45,7 +45,8 @@ function runOne(command: string, payload: unknown, timeoutMs: number, cwd?: stri
     child.stdout?.on("data", (b: Buffer) => { stdout = append(stdout, b); });
     child.stderr?.on("data", (b: Buffer) => { stderr = append(stderr, b); });
     child.on("error", (e) => finish({ code: 1, stdout, stderr: stderr + String(e) }));
-    child.on("close", (code) => finish({ code: code ?? 0, stdout, stderr }));
+    child.on("close", (code) => finish({ code: watch.signal.aborted ? 1 : code ?? 1, stdout, stderr }));
+    child.stdin?.on("error", () => {}); // A cancellation can race the payload write.
     try {
       child.stdin?.write(JSON.stringify(payload));
       child.stdin?.end();
@@ -64,6 +65,7 @@ export async function runHooks(
   payload: Record<string, unknown>,
   toolName?: string,
   signal?: AbortSignal,
+  policy?: SubprocessPolicy,
 ): Promise<HookOutcome> {
   const entries = hooks?.[event] ?? [];
   for (const hook of entries) {
@@ -75,7 +77,7 @@ export async function runHooks(
       }
     }
     const cwd = typeof payload.cwd === "string" ? payload.cwd : undefined;
-    const res = await runOne(hook.command, payload, hook.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS, cwd, signal);
+    const res = await runOne(hook.command, payload, Math.min(hook.timeoutMs ?? DEFAULT_HOOK_TIMEOUT_MS, policy?.timeoutMs ?? 600_000), cwd, signal, policy);
     debug.log(`hook ${event}`, { command: hook.command, code: res.code });
     if (event === "PreToolUse" && res.code !== 0) {
       const reason = (res.stderr || res.stdout || `hook exited ${res.code}`).trim();

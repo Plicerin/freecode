@@ -45,7 +45,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
     },
   });
 
-  const mcp = new McpManager();
+  const mcp = new McpManager(config.subprocess);
   await mcp.startAll(config.mcpServers);
   const summary = mcp.summary();
   if (summary) opts.sink(`[${summary}]\n`, "err");
@@ -99,6 +99,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
       enablePromptCache: config.enablePromptCache,
       enableExtendedThinking: config.enableExtendedThinking,
       hooks: config.hooks,
+      subprocess: config.subprocess,
       verifyMode: config.verifyMode,
       executionBudget: config.executionBudget,
       verificationRules: config.verificationRules,

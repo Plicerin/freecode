@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Project status (2026-12-09): v0.1.15 release.** The current source includes endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task execution budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
+> **Project status (2026-12-09): npm v0.1.15; execution hardening is unreleased.** The checkout adds patched dependencies, repository trust and verification-command approval, filtered subprocess environments, and process-tree cancellation to the released endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -200,7 +200,7 @@ Bash has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped sh
 
 - `manual` — prompt for tool calls unless an approval grant already allows the tool
 - `auto` — auto-approve scoped read tools only when their metadata says `safe`; web tools require confirmation unless a matching scoped grant exists
-- `bypass` — skip tool approvals and file/web scopes for trusted automation; provider credential endpoint trust still applies
+- `bypass` — skip repository trust, tool approvals, and file/web scopes for trusted automation; provider credential endpoint trust still applies
 
 Denials identify the complete arguments and working directory. Allow-always grants cover one file/search root, one WebFetch origin, or one exact shell/external/search call. Only resource-scoped read grants persist per project; legacy tool-wide grants are ignored. The approval panel contains the full validated arguments: use ↑/↓ or PgUp/PgDn to inspect all pages. Terminal controls and bidi overrides appear as escaped text.
 
@@ -227,6 +227,37 @@ Configure trust and scope in **user** `~/.freecode/settings.json`, which support
 ```
 
 Roots resolve relative to the active project; add an absolute path to authorize another folder. Omitted roots default to the project; empty root lists deny file access. `webOrigins` limits WebFetch destinations, including redirects, and search-provider API origins. Omit it to allow public web destinations subject to approval, or use `[]` to block the built-in web tools. The DuckDuckGo search API origin is `https://html.duckduckgo.com`; Tavily, Exa, and Firecrawl use `https://api.tavily.com`, `https://api.exa.ai`, and `https://api.firecrawl.dev`. Enable `allowSensitiveFiles` only for a trusted task. These policies do not constrain provider API calls, hooks, or approved shell/MCP code.
+
+## Repository trust and execution approval (unreleased)
+
+In this checkout, Bash and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval; trusted unattended execution requires explicit `bypass`.
+
+The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered trust and exact-command grants. Contents and the canonical working directory are rechecked after approval and before dispatch; a change during review prevents execution.
+
+Allow-once trusts that content snapshot for the session. Allow-always stores its fingerprint in user `~/.freecode/repository-trust.json`; projects cannot declare themselves trusted. Shell command grants stay in memory and include the fingerprint. To revoke saved trust, remove the project's entry from that file and restart freecode. Invalid trust JSON is refused.
+
+The inventory hashes nonignored project files, plus root `.freecode` contents and supported execution-control files (including package manifests/lockfiles between the command directory and project root, even in ignored directories). Incomplete inventories fail closed: regular snapshots are capped at 10,000 files / 64 MiB; additional control files at 1,000 files / 8 MiB. Control-file symlinks are rejected. Other ignored/generated/sensitive files, ordinary symlink targets, installed dependencies, files outside the root, and concurrent filesystem races are outside this identity. Trust is a review checkpoint, not a full attestation or filesystem sandbox.
+
+## Subprocess controls (unreleased)
+
+Bash, verification checks, hooks, and stdio MCP servers receive a filtered environment. It retains basic PATH, home, temporary-directory, locale, terminal, and operating-system variables. Parent API keys, other credentials, agent sockets, and interpreter startup controls such as `NODE_OPTIONS`, `BASH_ENV`, and `GIT_CONFIG_*` are omitted by default. Tools can still read credentials from files accessible to the current OS user.
+
+Forward required variables explicitly in **user** settings:
+
+```jsonc
+{
+  "subprocess": {
+    "inheritEnv": ["MY_BUILD_TOKEN"],
+    "timeoutMs": 120000
+  }
+}
+```
+
+`inheritEnv` names parent variables to forward to managed children. Bash's reviewed `env` arguments and an MCP server's user-configured `env` supply explicit child values. Treat each opt-in as credential access. Restart configured MCP servers after changing their startup environment.
+
+Foreground Bash and each verification command default to 120 seconds. `subprocess.timeoutMs` sets verification timeouts and a ceiling for foreground Bash and hooks (maximum 600,000 ms). Bash can request a shorter timeout; hooks retain their own 30-second default. Esc cancels manual `/verify`. Cancellation and deadlines terminate owned Unix process groups or use Windows `taskkill /T /F`; MCP shutdown uses the same tree cleanup. Requests/protocol buffers and tool inputs also have bounds: MCP stdio messages are capped at 8 MiB; tool arguments at 1 MiB combined text, 10,000 entries per collection, 50,000 nodes, and depth 64 before validation. Workflows allow at most 32 stages, 32 tasks per stage, and 32 tasks total at execution.
+
+These controls do not restrict filesystem or network access, CPU, memory, or disk use at the OS level. Explicit `runInBackground:true` jobs intentionally outlive their task and are not stopped by its deadline. Descendants that escape a process group/tree or outlive an exited parent can evade cleanup. User-configured hooks and MCP servers run with the user's privileges; repository trust is not an additional approval gate for their startup. Bypass skips trust and approvals but retains environment filtering and normal foreground timeout handling.
 
 ## Hooks
 
@@ -317,7 +348,7 @@ Use `/scan` to discover Ollama and llama-server endpoints, pick a server and mod
 
 ## Development checks
 
-Use Bun 1.3.13, matching CI. The suite has 985 tests across 142 files; run `bun test --timeout 30000` and `bun run typecheck`. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
+Use Bun 1.3.13, matching CI. The suite has 1,016 tests across 145 files; run `bun test --timeout 30000` and `bun run typecheck`. CI also runs `bun audit`. The hardening update moves Zod to 4 and `diff` to 8, uses Zod's native JSON Schema conversion, removes unused gRPC/protobuf dependencies, and resolves patched development dependencies. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
 
 CI runs on Ubuntu. Windows/macOS CI coverage and keyboard-driven REPL integration tests remain open.
 
@@ -371,7 +402,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-The current package version is **0.1.15**. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+The published package version is **0.1.15**; the repository-trust, dependency, and subprocess changes described above are unreleased. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 

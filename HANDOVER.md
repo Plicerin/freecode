@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `4ab5771` plus the v0.1.15 verification/shared-budget and Node runtime update · **Package:** `0.1.15`
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `a5cfa0f` plus unreleased dependency and execution hardening · **Published package:** `0.1.15` (new hardening changes are unreleased)
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -10,12 +10,13 @@ Use Bun 1.3.13, the version pinned in CI:
 
 ```bash
 bun install --frozen-lockfile
+bun audit
 bun run typecheck
 bun test --timeout 30000
 bun run src/cli.tsx --provider mock
 ```
 
-The automated suite contains **985 tests across 142 files**, including 35 new verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
+The automated suite contains **1,016 tests across 145 files**, including 35 new verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
 
 The December maintenance update makes icon assertions use the active icon set. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 
@@ -30,6 +31,8 @@ Earlier icon-maintenance validation on Windows, 2026-12-08 (before the security 
 
 Release validation on Windows, 2026-12-09: `bun test --timeout 30000` passed all 985 tests across 142 files; `bun run typecheck` passed with no TypeScript errors. These checks use local fixtures and mocked providers, not live billable model requests.
 
+Unreleased hardening validation on Windows, 2026-12-09: **1,016 passed, 0 failed across 145 files** (31 added regressions); typecheck passed; frozen lockfile install made no changes; `bun audit --json` reported no advisories. The Node bundle built successfully; a clean local tarball install passed startup/mock/budget smoke checks on Node 22.23.1 and npm production audit reported zero vulnerabilities. These results are local; updated remote CI has not run yet.
+
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
 
 ## Security update
@@ -41,6 +44,18 @@ File read/write roots default to the project; scope checks resolve symlinks and 
 Approvals contain a frozen snapshot of complete validated arguments, with paged rendering and escaped terminal/bidi controls. Grants identify a file/search root, WebFetch origin, or exact command/external/search call. Only scoped read grants persist; old tool-wide grants require renewed approval. Headless/background runs no longer synthesize consent: actions needing confirmation fail closed unless the caller selected bypass.
 
 Regression coverage: `endpoint-trust.test.ts`, `scoped-permissions.test.ts`, `approval-preview.test.ts`, and `headless-permissions.test.ts`. See the README's endpoint trust and access scopes section for configuration and the shell/hook/MCP boundary.
+
+## Unreleased dependency and execution hardening
+
+The current checkout upgrades Zod to 4 and `diff` to 8, migrates record schemas and provider JSON Schema conversion, removes unused gRPC dependencies (the server is still an HTTP placeholder), and refreshes patched transitive packages. A `shell-quote` override keeps the development lockfile patched without forcing incompatible `ws` major versions. CI now audits the full dependency tree. No package release or website publication is part of this change.
+
+Bash and all verification routes now require repository trust followed by exact-command approval in manual/auto mode. Trust binds the canonical root to a monitored content fingerprint; persistent trust is user-owned, while shell grants stay in memory and include that fingerprint. Pre-dispatch checks reject changed contents/directories. Automatic checks, goal acceptance checks, and manual `/verify` use the same path; absent security context and noninteractive confirmations fail closed. Explicit bypass skips those gates.
+
+`subprocess` user settings provide named environment forwarding and foreground timeout ceilings. Bash, verification, hooks, and MCP use filtered environments and shared process-tree cleanup. Manual `/verify` has Esc cancellation; checks have a 120-second default timeout. Tool inputs, workflow collections, and MCP protocol buffers are bounded. See README for exact limits, opt-ins, and trust revocation.
+
+New regressions live in `repository-trust.test.ts`, `subprocess-security.test.ts`, and `dependency-security.test.ts`; approval-preview and verification-coverage tests also exercise the real agent dispatch/gate paths. Coverage includes separate trust/command denial, remembered grants and changed scripts, persistence/corruption, review-time edits, cancellation, environment stripping/forwarding, timeout ceilings, owned descendant shutdown, oversized protocol/tool inputs, and malformed patch parsing.
+
+Trust is not a complete attestation of ignored files, installed dependencies, symlink targets, or external code. Approved commands, user hooks, and MCP servers still have OS-user privileges; environment filtering does not hide credential files. Escaped descendants, already-exited parents, and intentional background jobs require stronger lifecycle/OS containment. Hooks/MCP startup is authorized by user configuration, not the repository-trust gate. An OS sandbox remains open.
 
 ## Runtime and packaging
 
@@ -78,16 +93,17 @@ freecode is a coding agent built with TypeScript, Bun, and Ink/React. It provide
 1. **Measure local-model coding capability.** The June handover records an Opus 4.1/OpenRouter Tauri build and failures with 14B Ollama models. The repository has no checked-in follow-up establishing whether Devstral or a coder model served through `llama-server --jinja` can complete the representative task. Those historical observations do not establish current model capability. Record the model, server version, template, request, edits, tool results, final diff, and independent build/test outcome.
 2. **Extend verification integrations.** Content tracking and all-file membership checks have shipped. Add dependency-graph checks, framework-specific asset mapping, and browser acceptance tasks as needed. Custom rules declare coverage; they do not measure it. Snapshots omit ignored/generated/sensitive files and symlinks, are limited to the task root and 10,000 files / 64 MiB, and prevent verified confidence when incomplete. Standalone workflows still need post-run verification. Passing checks cannot establish every requested behavior.
 3. **Add interactive REPL coverage and reduce coupling.** `src/commands/repl.tsx` remains about 3,000 lines. Model filtering/windowing, transcript restoration, paste handling, and approval helpers have tests; keyboard-driven picker and goal orchestration flows need integration coverage.
-4. **Handle long jobs explicitly.** Bash defaults to 120 seconds and accepts `timeoutMs` up to 600,000. Long builds need a larger timeout and sufficient shared budget. Persistent servers/watchers should use `runInBackground:true`. Cancellation is cooperative, and detached processes can outlive a task. USD uses bundled estimated pricing, not an invoice guarantee; utility commands and separate background accounts are outside a running task's account.
+4. **Handle long jobs explicitly and add OS containment.** Bash and verification default to 120 seconds; user `subprocess.timeoutMs` caps foreground Bash/hooks and sets verification deadlines, up to 600,000 ms. Long builds need a larger timeout and sufficient shared budget. Persistent servers/watchers should use `runInBackground:true`. Cancellation is cooperative, and detached processes can outlive a task. USD uses bundled estimated pricing, not an invoice guarantee; utility commands and separate background accounts are outside a running task's account.
 5. **Complete optional integrations as needed.** Bedrock requires SigV4 signing, Vertex requires service-account authentication, and `serve` remains an HTTP health placeholder without gRPC/protobuf streaming. MCP supports stdio; HTTP/SSE transport remains planned.
 
-CI runs typecheck and tests on Ubuntu, plus packed-package smoke checks on Node 20 and 22. A Windows/macOS CI matrix remains open even after local Windows verification. See [ROADMAP.md](ROADMAP.md) for other deferred features and reliability work.
+CI is configured to run dependency audit, typecheck and tests on Ubuntu, plus packed-package smoke checks on Node 20 and 22. A Windows/macOS CI matrix remains open even after local Windows verification. See [ROADMAP.md](ROADMAP.md) for other deferred features and reliability work.
 
 ## Architecture map
 
 | Area | Source |
 |---|---|
 | Streaming, tool execution, retries, verification, ledger | `src/agent/loop.ts` |
+| Repository trust and process environment/tree controls | `src/permissions/repository-trust.ts`, `src/utils/subprocess.ts` |
 | Affected-package plans and per-file check membership | `src/agent/verify.ts` |
 | Content-based mutation inventory and shared budget accounting | `src/agent/change-tracker.ts`, `execution-budget.ts` |
 | Text-form tool parsing and provider gate | `src/agent/text-tool-call.ts` |

@@ -1,3 +1,5 @@
+import { inputBoundsError } from "../utils/input-bounds";
+import { executionApproval } from "../permissions/repository-trust";
 import type { Provider, ChatRequest, ChatMessage, ToolCall, TokenUsage, ImagePart } from "../providers/types";
 import type { Tool } from "../tools/types";
 import { createApprovalRequest, approvalGrantKey, type PermissionEngine, type ApprovalCallback } from "../permissions/modes";
@@ -47,7 +49,10 @@ export interface AgentEvent {
   ledger?: TurnLedger;
 }
 
+import type { SubprocessPolicy } from "../utils/subprocess";
+
 export interface AgentLoopOptions {
+  subprocess?: SubprocessPolicy;
   budget?: ExecutionBudget;
   executionBudget?: ExecutionBudgetLimits;
   verificationRules?: VerificationRule[];
@@ -531,7 +536,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         const executed: string[] = [];
         let res = { ok: true, ranCommands: executed, failedCommand: undefined as string | undefined, output: "" };
         for (const check of [...coverage.checks, ...(opts.acceptanceChecks?.length ? [{ commands: opts.acceptanceChecks, source: "config" as const, cwd }] : [])]) {
-          const checkResult = await runVerify(check, check.cwd, opts.signal, budget);
+          const checkResult = await runVerify(check, check.cwd, opts.signal, budget, { permission: opts.permission, promptUser: opts.promptUser, repositoryRoot: cwd, subprocess: opts.subprocess });
           executed.push(...checkResult.ranCommands.map((command) => `${check.cwd}: ${command}`));
           if (!checkResult.ok) { res = { ...checkResult, failedCommand: checkResult.failedCommand, ranCommands: executed }; break; }
         }
@@ -577,6 +582,12 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         opts.onEvent({ type: "tool_result", result: { id: call.id, output: msg, ok: false, durationMs: 0 } });
         continue;
       }
+      const boundsError = inputBoundsError(call.arguments);
+      if (boundsError) {
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: boundsError });
+        opts.onEvent({ type: "tool_result", result: { id: call.id, output: boundsError, ok: false, durationMs: 0 } });
+        continue;
+      }
       const parsed = tool.schema.safeParse(call.arguments);
       if (!parsed.success) {
         const issues = parsed.error.issues.map((i) => `${i.path.join(".")}: ${i.message}`).join("; ");
@@ -599,7 +610,20 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       const executionArgs = JSON.parse(argsSummary);
       const request = createApprovalRequest(tool.name, executionArgs, tool.permission, cwd, opts.signal);
       const resourceKey = approvalGrantKey(request);
-      const approval = await abortable(opts.permission.decide(request, opts.promptUser), opts.signal);
+      let commandApproval: Awaited<ReturnType<typeof executionApproval>> | undefined;
+      let approval: "allow" | "deny" | "allow-always";
+      try {
+        if (tool.name === "Bash") {
+          commandApproval = await executionApproval(String(executionArgs.command), resolve(cwd, executionArgs.cwd ?? "."), { permission: opts.permission, promptUser: opts.promptUser, repositoryRoot: cwd, subprocess: opts.subprocess }, opts.signal, executionArgs);
+          approval = "allow";
+        } else approval = await abortable(opts.permission.decide(request, opts.promptUser), opts.signal);
+      } catch (error) {
+        if (opts.signal?.aborted) throw error;
+        const denied = String((error as Error).message ?? error);
+        messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: denied });
+        opts.onEvent({ type: "tool_result", result: { id: call.id, output: denied, ok: false, durationMs: 0 } });
+        continue;
+      }
       if (approval === "deny") {
         opts.permission.rememberDenied(request);
         const deniedMsg = opts.permission.checkScope(request) ?? "User denied this tool call.";
@@ -611,7 +635,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       const mayMutate = ["Bash", "Agent", "FileWrite", "FileEdit"].includes(tool.name) || tool.permission !== "safe" || !!opts.hooks;
       if (mayMutate && !lastSnapshot) await observeChanges();
       // PreToolUse hook — can veto the call (non-zero exit blocks it).
-      const pre = await runHooks("PreToolUse", opts.hooks, { event: "PreToolUse", tool: tool.name, arguments: executionArgs, cwd }, tool.name, opts.signal);
+      const pre = await runHooks("PreToolUse", opts.hooks, { event: "PreToolUse", tool: tool.name, arguments: executionArgs, cwd }, tool.name, opts.signal, opts.subprocess);
       if (pre.blocked) {
         const msg = `Blocked by PreToolUse hook: ${pre.reason}`;
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: msg });
@@ -619,7 +643,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         continue;
       }
       const scopeError = opts.permission.checkScope(request);
-      if (scopeError || approvalGrantKey(request) !== resourceKey) {
+      if (scopeError || approvalGrantKey(request) !== resourceKey || commandApproval && !await commandApproval.valid()) {
         const message = scopeError ?? "Tool target changed while awaiting approval. Request approval again.";
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: message });
         opts.onEvent({ type: "tool_result", result: { id: call.id, output: message, ok: false, durationMs: 0 } });
@@ -632,7 +656,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       budget.check();
       if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("Aborted");
       const t0 = Date.now();
-      const result = await abortable(tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget }), opts.signal);
+      const result = await abortable(tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget, subprocess: opts.subprocess }), opts.signal);
       const mutatedByTool = mayMutate ? await observeChanges() : false;
       const durationMs = Date.now() - t0;
       // Scrub secrets from tool output BEFORE it touches the model, transcript,
@@ -674,7 +698,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         // Credit a check the agent ran itself toward confidence — but only if it
         // actually passed (exit 0). A failing check is real signal the other way.
         const check = recognizeCheckCommand(cmd);
-        if (check) {
+        if (check && !executionArgs.runInBackground) {
           if (result.ok && !mutatedByTool) { agentChecks.add(check); agentCheckPlans.set(check, { cwd: resolve(cwd, String(executionArgs.cwd ?? ".")), command: cmd }); agentCheckFailures.delete(check); logActivity(`CHECK ${check} → PASS (agent-run)`); }
           else if (!result.ok) { agentChecks.delete(check); agentCheckPlans.delete(check); agentCheckFailures.add(check); logActivity(`CHECK ${check} → FAIL (agent-run)`); }
         }
@@ -686,7 +710,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: payload });
       opts.onEvent({ type: "tool_result", result: { id: call.id, output: payload, ok: result.ok, durationMs } });
       // PostToolUse hook — observe the result (side effects only; can't block).
-      await runHooks("PostToolUse", opts.hooks, { event: "PostToolUse", tool: tool.name, arguments: executionArgs, result: { ok: result.ok, output: result.output.slice(0, 4000) }, cwd }, tool.name, opts.signal);
+      await runHooks("PostToolUse", opts.hooks, { event: "PostToolUse", tool: tool.name, arguments: executionArgs, result: { ok: result.ok, output: result.output.slice(0, 4000) }, cwd }, tool.name, opts.signal, opts.subprocess);
       // Collect any images the tool returned (e.g. ViewImage); they're surfaced
       // AFTER all tool results so the tool-response block stays contiguous
       // (providers reject a user message interleaved between tool results).
@@ -744,7 +768,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
     opts.onEvent({ type: "error", error: "Verification failed; the task remains incomplete." });
   }
 
-  await runHooks("Stop", opts.hooks, { event: "Stop", turns, aborted, cwd }, undefined, opts.signal);
+  await runHooks("Stop", opts.hooks, { event: "Stop", turns, aborted, cwd }, undefined, opts.signal, opts.subprocess);
   if (lastSnapshot && !opts.signal?.aborted) await observeChanges();
 
   // Provenance ledger: what was Verified (checks passed) / Observed (tools that

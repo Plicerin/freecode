@@ -3,6 +3,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { lstatSync, readdirSync, openSync, readSync, closeSync } from "node:fs";
 import { join, resolve, relative, isAbsolute } from "node:path";
+import { subprocessEnv } from "../utils/subprocess";
 import { sensitivePath } from "../permissions/scope";
 
 const exec = promisify(execFile);
@@ -16,7 +17,7 @@ export async function snapshotChanges(cwd: string, signal?: AbortSignal, maxFile
   const result: ChangeSnapshot = { files: new Map(), complete: true };
   let paths: string[] = [];
   try {
-    const listed = await exec("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."], { cwd: root, signal, maxBuffer: 8 * 1024 * 1024, timeout: 5000, windowsHide: true });
+    const listed = await exec("git", ["-c", "core.fsmonitor=false", "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "."], { cwd: root, signal, env: subprocessEnv(), maxBuffer: 8 * 1024 * 1024, timeout: 5000, windowsHide: true });
     paths = [...new Set(listed.stdout.split("\0").filter(Boolean))];
   } catch {
     const walk = (directory: string): void => {

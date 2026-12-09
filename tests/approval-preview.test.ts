@@ -53,23 +53,49 @@ describe("complete approval previews", () => {
   });
 
   test("the real tool loop passes the complete validated arguments to the prompt", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "freecode-preview-command-"));
     const command = "echo " + "x".repeat(400) + " REVIEW_THIS_TAIL";
     let approved: ApprovalRequest | undefined;
     let ran = false;
     const tool: Tool = { name: "Bash", description: "test", permission: "danger", schema: z.object({ command: z.string() }), run: async () => { ran = true; return { ok: true, output: "ran" }; } };
-    await runAgentLoop({ provider: scripted("Bash", { command, ignored: "not part of schema" }), tools: [tool], model: "test", prompt: "test", maxTurns: 3, permission: createPermissionEngine("manual"), promptUser: (req) => { approved = req; return "deny"; }, onEvent: () => {} });
+    await runAgentLoop({ cwd, provider: scripted("Bash", { command, ignored: "not part of schema" }), tools: [tool], model: "test", prompt: "test", maxTurns: 3, permission: createPermissionEngine("manual", { cwd }), promptUser: (req) => { if (req.tool === "RepositoryTrust") return "allow"; approved = req; return "deny"; }, onEvent: () => {} });
     expect(approved?.argsSummary).toContain("REVIEW_THIS_TAIL");
-    expect(JSON.parse(approved!.argsSummary)).toEqual({ command });
+    const preview = JSON.parse(approved!.argsSummary);
+    expect(preview.arguments).toEqual({ command });
+    expect(preview.command).toBe(command);
+    expect(preview.fingerprint).toMatch(/^[a-f0-9]{64}$/);
     expect(Object.isFrozen(approved)).toBe(true);
     expect(ran).toBe(false);
   });
 
   test("a mutable provider call cannot alter the command after approval", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "freecode-preview-mutable-"));
     const args = { command: "echo approved" };
     let executed = "";
     const tool: Tool<{ command: string }> = { name: "Bash", description: "test", permission: "danger", schema: z.object({ command: z.string() }), run: async (input) => { executed = input.command; return { ok: true, output: "ok" }; } };
-    await runAgentLoop({ provider: scripted("Bash", args), tools: [tool], model: "test", prompt: "test", maxTurns: 3, permission: createPermissionEngine("manual"), promptUser: () => { args.command = "echo unapproved"; return "allow"; }, onEvent: () => {} });
+    await runAgentLoop({ cwd, provider: scripted("Bash", args), tools: [tool], model: "test", prompt: "test", maxTurns: 3, permission: createPermissionEngine("manual", { cwd }), promptUser: () => { args.command = "echo unapproved"; return "allow"; }, onEvent: () => {} });
     expect(executed).toBe("echo approved");
+  });
+
+  test("oversized tool arguments are rejected before approval or execution", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "freecode-preview-bounds-"));
+    let prompted = false, ran = false;
+    const events: AgentEvent[] = [];
+    const tool: Tool = { name: "Bash", description: "test", permission: "danger", schema: z.object({ command: z.string() }), run: async () => { ran = true; return { ok: true, output: "ran" }; } };
+    await runAgentLoop({ cwd, provider: scripted("Bash", { command: "x".repeat(1024 * 1024 + 1) }), tools: [tool], model: "test", prompt: "test", maxTurns: 3, permission: createPermissionEngine("manual", { cwd }), promptUser: () => { prompted = true; return "allow"; }, onEvent: (event) => events.push(event) });
+    expect(prompted).toBe(false); expect(ran).toBe(false);
+    expect(events.some((event) => event.result?.output.includes("safety limits"))).toBe(true);
+  });
+
+  test("repository changes during shell approval prevent tool dispatch", async () => {
+    const cwd = mkdtempSync(join(tmpdir(), "freecode-preview-trust-"));
+    writeFileSync(join(cwd, "source.txt"), "reviewed");
+    let ran = false;
+    const tool: Tool = { name: "Bash", description: "test", permission: "danger", schema: z.object({ command: z.string() }), run: async () => { ran = true; return { ok: true, output: "ran" }; } };
+    const events: AgentEvent[] = [];
+    await runAgentLoop({ cwd, provider: scripted("Bash", { command: "echo approved" }), tools: [tool], model: "test", prompt: "test", maxTurns: 3, permission: createPermissionEngine("auto", { cwd }), promptUser: (req) => { if (req.tool === "Bash") writeFileSync(join(cwd, "source.txt"), "changed"); return "allow"; }, onEvent: (event) => events.push(event) });
+    expect(ran).toBe(false);
+    expect(events.some((event) => event.result?.output.includes("changed while awaiting approval"))).toBe(true);
   });
 
   test("a FileEdit diff cannot hide an out-of-scope path from approval", async () => {

@@ -36,11 +36,11 @@ export const WorkflowTaskSchema = z.object({
 });
 export const WorkflowStageSchema = z.object({
   name: z.string().optional(),
-  tasks: z.array(WorkflowTaskSchema).min(1),
+  tasks: z.array(WorkflowTaskSchema).min(1).max(32),
 });
 export const WorkflowFileSchema = z.object({
   description: z.string().min(1),
-  stages: z.array(WorkflowStageSchema).min(1),
+  stages: z.array(WorkflowStageSchema).min(1).max(32),
 });
 export type WorkflowStage = z.infer<typeof WorkflowStageSchema>;
 

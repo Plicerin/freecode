@@ -2,6 +2,7 @@ import { spawn } from "node:child_process";
 import { openSync, closeSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
+import { spawnSubprocess, terminateSubprocess, type SubprocessPolicy } from "../utils/subprocess";
 import { APP_DIR } from "../utils/paths";
 import { translateUnixCommand } from "./win-cmd-translate";
 import type { Tool } from "./types";
@@ -10,7 +11,7 @@ const ArgsSchema = z.object({
   command: z.string().min(1),
   cwd: z.string().optional(),
   timeoutMs: z.number().int().positive().max(600_000).optional(),
-  env: z.record(z.string()).optional(),
+  env: z.record(z.string(), z.string()).optional(),
   // Start a long-lived process (dev server, watcher, tunnel) DETACHED: returns
   // immediately with the pid + a log path instead of blocking until it exits.
   runInBackground: z.boolean().optional(),
@@ -32,6 +33,7 @@ const DEFAULT_DENY: RegExp[] = [
 ];
 
 export interface BashToolOptions {
+  subprocess?: SubprocessPolicy;
   allow?: RegExp[];
   deny?: RegExp[];
   maxOutputBytes?: number;
@@ -108,6 +110,7 @@ export function spawnArgs(command: string, shellPath?: string): { file: string; 
 }
 
 interface RunCtx {
+  subprocess?: SubprocessPolicy;
   cwd: string;
   signal?: AbortSignal;
 }
@@ -158,10 +161,11 @@ function runDetached(
   const inv = spawnArgs(wrapped, shellPath);
   let child: ReturnType<typeof spawn>;
   try {
-    child = spawn(inv.file, inv.args, {
+    child = spawnSubprocess(inv.file, inv.args, {
       shell: inv.useShell,
       cwd: args.cwd ?? ctx.cwd,
-      env: { ...process.env, ...(args.env ?? {}) },
+      env: args.env,
+      policy: ctx.subprocess,
       stdio: ["ignore", fd, fd], // no stdin; stdout+stderr → log file
     });
   } finally {
@@ -169,7 +173,7 @@ function runDetached(
     try { closeSync(fd); } catch { /* already closed */ }
   }
   const pid = child.pid;
-  const stopHint = IS_WINDOWS ? `taskkill /PID ${pid} /F` : `kill ${pid}`;
+  const stopHint = IS_WINDOWS ? `taskkill /PID ${pid} /T /F` : `kill -- -${pid}`;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -227,7 +231,7 @@ function runDetached(
       } catch { /* log may not be visible yet */ }
     }, 50);
     readyDeadline = setTimeout(() => {
-      try { child.kill(); } catch { /* already gone */ }
+      void terminateSubprocess(child);
       finish({
         ok: false,
         output: "",
@@ -249,6 +253,8 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
     schema: ArgsSchema,
     permission: "confirm",
     async run(args, ctx) {
+      ctx = { ...ctx, subprocess: ctx.subprocess ?? opts.subprocess };
+      if (ctx.signal?.aborted) return { ok: false, output: "", error: "Interrupted before command start." };
       for (const re of deny) {
         if (re.test(args.command)) {
           return {
@@ -267,10 +273,11 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
       }
       return new Promise((resolve) => {
         const inv = spawnArgs(args.command, opts.shellPath);
-        const child = spawn(inv.file, inv.args, {
+        const child = spawnSubprocess(inv.file, inv.args, {
           shell: inv.useShell,
           cwd: args.cwd ?? ctx.cwd,
-          env: { ...process.env, ...(args.env ?? {}) },
+          env: args.env,
+          policy: ctx.subprocess,
           signal: ctx.signal,
           // Ignore stdin: commands run non-interactively, so a prompt (e.g.
           // `npm create`) gets EOF and fails fast instead of hanging on a read.
@@ -283,7 +290,7 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
         let killed = false;
         let settled = false;
 
-        const timeoutMs = args.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+        const timeoutMs = Math.min(args.timeoutMs ?? ctx.subprocess?.timeoutMs ?? DEFAULT_TIMEOUT_MS, ctx.subprocess?.timeoutMs ?? 600_000);
         let timeout: ReturnType<typeof setTimeout>;
         let forceTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -307,12 +314,7 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
         // whole tree (npm → node → jest workers) that survives and keeps the
         // stdio pipes open, so 'close' never fires and we'd hang forever. Kill
         // the entire tree.
-        const killTree = (): void => {
-          if (IS_WINDOWS && child.pid) {
-            try { spawn("taskkill", ["/pid", String(child.pid), "/T", "/F"], { stdio: "ignore" }); } catch { /* fall through */ }
-          }
-          try { child.kill("SIGKILL"); } catch { /* already gone */ }
-        };
+        const killTree = (): void => { void terminateSubprocess(child); };
 
         // On interrupt/exit, kill the whole tree (not just the direct child that
         // the spawn `signal` handles) so a running test suite doesn't outlive us,

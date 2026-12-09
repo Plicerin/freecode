@@ -44,7 +44,7 @@ function within(root: string, target: string): boolean {
 export function sensitivePath(path: string): boolean {
   const parts = resolve(path).replace(/\\/g, "/").toLowerCase().split("/");
   return parts.some((part, index) => part === ".env" || part.startsWith(".env.") || /\.(pem|key)$/.test(part)
-    || (parts[index - 1] === ".freecode" && ["settings.json", "permissions.json"].includes(part))
+    || (parts[index - 1] === ".freecode" && ["settings.json", "permissions.json", "repository-trust.json"].includes(part))
     || [".ssh", ".aws", ".git", ".npmrc", ".netrc", ".freecode-profile.json", "vault.json", "id_rsa", "id_ed25519"].includes(part));
 }
 

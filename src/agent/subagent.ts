@@ -14,7 +14,10 @@ import type { AgentType } from "./agent-types";
 
 /** Everything a sub-agent run needs except the per-call task. Supplied lazily by
  *  the host (via a getter) so a mid-session provider/model switch is honoured. */
+import type { SubprocessPolicy } from "../utils/subprocess";
+
 export interface SubAgentContext {
+  subprocess?: SubprocessPolicy;
   budget?: ExecutionBudget;
   executionBudget?: ExecutionBudgetLimits;
   cwd?: string;
@@ -58,6 +61,7 @@ export async function runSubAgent(
     : opts.tools;
   const result = await runAgentLoop({
     cwd: opts.cwd,
+    subprocess: opts.subprocess,
     budget: opts.budget,
     executionBudget: opts.executionBudget,
     provider: opts.provider,
