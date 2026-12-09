@@ -115,6 +115,7 @@ export async function runAgentLoop(opts: AgentLoopOptions): Promise<{ turns: num
 async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: number; usage: TokenUsage; aborted: boolean; messages: ChatMessage[] }> {
   const budget = opts.budget!;
   const cwd = opts.cwd ?? process.cwd();
+  opts = { ...opts, subprocess: opts.subprocess && { ...opts.subprocess, projectRoot: cwd } };
   const tools = opts.tools;
   const maxOut = maxOutputTokens();
   // Drop any junk assistant scraps (a bare "')" etc.) the model emitted when it
@@ -129,7 +130,8 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
     ...history,
     { role: "user", content: opts.prompt, ...(opts.images?.length ? { images: opts.images } : {}) },
   ];
-  const baseSys = opts.systemPrompt ?? toolListToSystemPrompt(tools);
+  const sandboxNote = opts.subprocess?.sandbox?.mode === "docker" ? `\n\nShell commands, checks, and hooks run in a Linux Docker sandbox (${opts.subprocess.sandbox.image}), using /bin/sh. The host project is /workspace inside the container. Use Linux syntax and project-relative paths, not host Windows paths or PowerShell. Network: ${opts.subprocess.sandbox.network}. Workspace: ${opts.subprocess.sandbox.workspace}. Background Bash is unavailable. A failed sandbox must never be retried through a host command.` : "";
+  const baseSys = (opts.systemPrompt ?? toolListToSystemPrompt(tools)) + sandboxNote;
   const sys = opts.memoryContext?.trim() ? `${baseSys}\n\n${opts.memoryContext.trim()}` : baseSys;
 
   const tracker = new ContextTracker({
@@ -656,7 +658,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       budget.check();
       if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("Aborted");
       const t0 = Date.now();
-      const result = await abortable(tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget, subprocess: opts.subprocess }), opts.signal);
+      const result = await abortable(tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget, subprocess: opts.subprocess, beforeSubprocessStart: commandApproval ? async () => { if (!await commandApproval.valid()) throw new Error("Repository contents changed during subprocess startup; request approval again."); } : undefined }), opts.signal);
       const mutatedByTool = mayMutate ? await observeChanges() : false;
       const durationMs = Date.now() - t0;
       // Scrub secrets from tool output BEFORE it touches the model, transcript,

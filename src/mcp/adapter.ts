@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { SandboxSchema } from "../config/schema";
 import type { Tool, ToolContext, ToolResult } from "../tools/types";
 import type { McpClient, McpToolDef } from "./client";
 
@@ -35,8 +36,13 @@ export function mcpToolToTool(client: McpClient, def: McpToolDef): Tool<Record<s
     schema: PASSTHROUGH,
     parameters,
     permission: "confirm", // external tools are never auto-safe
-    async run(args: Record<string, unknown>, _ctx: ToolContext): Promise<ToolResult> {
+    async run(args: Record<string, unknown>, ctx: ToolContext): Promise<ToolResult> {
       try {
+        const expected = JSON.stringify(SandboxSchema.parse(ctx.subprocess?.sandbox ?? { mode: "off" }));
+        if (expected !== client.sandboxBoundary) {
+          await client.close();
+          return { ok: false, output: "", error: "MCP sandbox policy changed. Restart freecode to reconnect the server under the current policy." };
+        }
         const { text, isError } = await client.callTool(def.name, args ?? {});
         return {
           ok: !isError,

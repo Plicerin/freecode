@@ -53,13 +53,13 @@ describe("minimal subprocess environments", () => {
 });
 
 describe("owned process cancellation", () => {
-  test("already canceled subprocesses never launch", () => {
+  test("already canceled subprocesses never launch", async () => {
     const controller = new AbortController(); controller.abort(new Error("do not start"));
-    expect(() => spawnSubprocess("node", ["-e", "process.exit(0)"], { signal: controller.signal })).toThrow("do not start");
+    await expect(spawnSubprocess("node", ["-e", "process.exit(0)"], { signal: controller.signal })).rejects.toThrow("do not start");
   });
   test("managed cancellation stops descendant activity", async () => {
     const p = paths(); const controller = new AbortController();
-    const child = spawnSubprocess("node", [fixture, "tree", p.pid, p.heartbeat], { signal: controller.signal, stdio: "ignore" });
+    const child = await spawnSubprocess("node", [fixture, "tree", p.pid, p.heartbeat], { signal: controller.signal, stdio: "ignore" });
     try { await waitFor(p.heartbeat); controller.abort(); await terminateSubprocess(child); await stopped(p.heartbeat); }
     finally { await terminateSubprocess(child); }
   }, 30000);

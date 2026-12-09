@@ -1,4 +1,5 @@
-import { spawn } from "node:child_process";
+import type { ChildProcess } from "node:child_process";
+import { createDeadline } from "../utils/abort";
 import { openSync, closeSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
@@ -54,7 +55,8 @@ const STARTUP_GRACE_MS = IS_WINDOWS ? 1000 : 700;
 const SHELL_READY_TIMEOUT_MS = IS_WINDOWS ? 15_000 : 5_000;
 
 /** The shell the Bash tool executes in, for the system prompt and UX. */
-export function bashShellName(): string {
+export function bashShellName(policy?: SubprocessPolicy): string {
+  if (policy?.sandbox?.mode === "docker") return "Linux /bin/sh in Docker";
   return IS_WINDOWS ? "PowerShell" : "bash/sh";
 }
 
@@ -102,7 +104,8 @@ export function defaultWindowsShell(): string {
  * preferring pwsh 7 and translating common bash-isms; on Unix we let the default
  * shell interpret the command string.
  */
-export function spawnArgs(command: string, shellPath?: string): { file: string; args: string[]; useShell: boolean } {
+export function spawnArgs(command: string, shellPath?: string, policy?: SubprocessPolicy): { file: string; args: string[]; useShell: boolean } {
+  if (policy?.sandbox && policy.sandbox.mode !== "off") return { file: "/bin/sh", args: ["-c", command], useShell: false };
   if (IS_WINDOWS) {
     return { file: shellPath ?? defaultWindowsShell(), args: ["-NoProfile", "-NonInteractive", "-Command", normalizeForPowerShell(command)], useShell: false };
   }
@@ -137,7 +140,7 @@ function readLogTail(path: string, maxChars = 1500, omit?: string): string {
  * (e.g. a Python traceback, "address already in use") right in the error, since a
  * shell wrapper often exits 0 even when the real command crashed.
  */
-function runDetached(
+async function runDetached(
   args: z.infer<typeof ArgsSchema>,
   ctx: RunCtx,
   shellPath?: string,
@@ -159,9 +162,9 @@ function runDetached(
     ? `Write-Output '${readyMarker}'; ${args.command}`
     : `printf '%s\\n' '${readyMarker}'; ${args.command}`;
   const inv = spawnArgs(wrapped, shellPath);
-  let child: ReturnType<typeof spawn>;
+  let child: ChildProcess;
   try {
-    child = spawnSubprocess(inv.file, inv.args, {
+    child = await spawnSubprocess(inv.file, inv.args, {
       shell: inv.useShell,
       cwd: args.cwd ?? ctx.cwd,
       env: args.env,
@@ -247,13 +250,17 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
   const deny = opts.deny ?? DEFAULT_DENY;
   const maxOutput = opts.maxOutputBytes ?? 200_000;
 
+  const backgroundHelp = opts.subprocess?.sandbox?.mode === "docker"
+    ? "Background execution is unavailable in sandbox mode. Use foreground commands with bounded timeouts."
+    : "For a persistent dev server/watcher use runInBackground:true; it returns a pid and log path.";
   return {
     name: "Bash",
-    description: `Execute a shell command in ${bashShellName()}. Use for git, npm, scripts, system inspection. Runs NON-INTERACTIVELY (no stdin) with a ${DEFAULT_TIMEOUT_MS / 1000}s default timeout — for scaffolders/installers pass non-interactive flags (e.g. --yes), and set timeoutMs for long jobs. For a process that should KEEP RUNNING (a dev server, watcher, http.server, tunnel) set runInBackground:true — it launches detached and returns immediately with a pid + log path (do NOT run servers in the foreground; they'll just hit the timeout). Output is truncated if large.`,
+    description: `Execute a shell command in ${bashShellName(opts.subprocess)}. Use for git, npm, scripts, system inspection. Runs NON-INTERACTIVELY (no stdin) with a ${DEFAULT_TIMEOUT_MS / 1000}s default timeout — for scaffolders/installers pass non-interactive flags (e.g. --yes), and set timeoutMs for long jobs. ${backgroundHelp} Output is truncated if large.`,
     schema: ArgsSchema,
     permission: "confirm",
     async run(args, ctx) {
-      ctx = { ...ctx, subprocess: ctx.subprocess ?? opts.subprocess };
+      const selected = ctx.subprocess ?? opts.subprocess;
+      ctx = { ...ctx, subprocess: selected && { ...selected, projectRoot: selected.projectRoot ?? ctx.cwd } };
       if (ctx.signal?.aborted) return { ok: false, output: "", error: "Interrupted before command start." };
       for (const re of deny) {
         if (re.test(args.command)) {
@@ -269,95 +276,39 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
         return { ok: false, output: "", error: "Command not in allowlist" };
       }
       if (args.runInBackground) {
+        if (ctx.subprocess?.sandbox && ctx.subprocess.sandbox.mode !== "off") return { ok: false, output: "", error: "Background Bash is unavailable in sandbox mode. Use a foreground command with a bounded timeout." };
         return runDetached(args, ctx, opts.shellPath);
       }
+      const timeoutMs = Math.min(args.timeoutMs ?? ctx.subprocess?.timeoutMs ?? DEFAULT_TIMEOUT_MS, ctx.subprocess?.timeoutMs ?? 600_000);
+      const watch = createDeadline(ctx.signal, timeoutMs);
+      let child: ChildProcess;
+      try {
+        const inv = spawnArgs(args.command, opts.shellPath, ctx.subprocess);
+        child = await spawnSubprocess(inv.file, inv.args, { shell: inv.useShell, cwd: args.cwd ?? ctx.cwd, env: args.env, policy: ctx.subprocess, beforeStart: ctx.beforeSubprocessStart, signal: watch.signal, stdio: ["ignore", "pipe", "pipe"] });
+      } catch (error) { watch.clear(); return { ok: false, output: "", error: watch.timedOut() ? `Command timed out after ${timeoutMs}ms during sandbox startup.` : String((error as Error).message ?? error) }; }
       return new Promise((resolve) => {
-        const inv = spawnArgs(args.command, opts.shellPath);
-        const child = spawnSubprocess(inv.file, inv.args, {
-          shell: inv.useShell,
-          cwd: args.cwd ?? ctx.cwd,
-          env: args.env,
-          policy: ctx.subprocess,
-          signal: ctx.signal,
-          // Ignore stdin: commands run non-interactively, so a prompt (e.g.
-          // `npm create`) gets EOF and fails fast instead of hanging on a read.
-          stdio: ["ignore", "pipe", "pipe"],
-        });
-        let stdout = "";
-        let stderr = "";
-        let stdoutBytes = 0;
-        let stderrBytes = 0;
-        let killed = false;
+        let stdout = "", stderr = "", stdoutBytes = 0, stderrBytes = 0;
         let settled = false;
-
-        const timeoutMs = Math.min(args.timeoutMs ?? ctx.subprocess?.timeoutMs ?? DEFAULT_TIMEOUT_MS, ctx.subprocess?.timeoutMs ?? 600_000);
-        let timeout: ReturnType<typeof setTimeout>;
-        let forceTimer: ReturnType<typeof setTimeout> | null = null;
-
-        // Resolve exactly once and clear timers — guards against a force-resolve
-        // racing a late 'close'.
-        const settle = (r: { ok: boolean; output: string; error?: string; metadata?: Record<string, unknown> }): void => {
-          if (settled) return;
-          settled = true;
-          clearTimeout(timeout);
-          if (forceTimer) clearTimeout(forceTimer);
-          // Remove the abort listener we added below. `{ once: true }` only fires
-          // (and self-removes) on an actual abort; on the normal success path the
-          // signal never aborts, so without this the listener — and the ~400KB of
-          // stdout/stderr + child it closes over — stays attached to the run-long
-          // signal for every Bash call, a real leak across a long agent session.
-          ctx.signal?.removeEventListener("abort", onAbort);
-          resolve(r);
+        let forceTimer: ReturnType<typeof setTimeout> | undefined;
+        const abortedMessage = () => watch.timedOut()
+          ? `Command timed out after ${timeoutMs}ms.` + (looksLikeLongRunningServer(args.command) ? " Use runInBackground:true for a server when sandbox mode is off." : "")
+          : "Interrupted.";
+        const settle = (result: { ok: boolean; output: string; error?: string; metadata?: Record<string, unknown> }) => {
+          if (settled) return; settled = true;
+          watch.clear(); clearTimeout(forceTimer); watch.signal.removeEventListener("abort", onAbort); resolve(result);
         };
-
-        // SIGKILL only kills the direct child. On Windows a test runner spawns a
-        // whole tree (npm → node → jest workers) that survives and keeps the
-        // stdio pipes open, so 'close' never fires and we'd hang forever. Kill
-        // the entire tree.
-        const killTree = (): void => { void terminateSubprocess(child); };
-
-        // On interrupt/exit, kill the whole tree (not just the direct child that
-        // the spawn `signal` handles) so a running test suite doesn't outlive us,
-        // and force-resolve if its pipes linger so the loop is never stuck.
-        const onAbort = (): void => {
-          killed = true;
-          killTree();
-          if (!forceTimer) forceTimer = setTimeout(() => settle({ ok: false, output: stdout, error: "Interrupted." + (stderr ? `\n${stderr}` : "") }), 3000);
+        const onAbort = () => {
+          void terminateSubprocess(child);
+          forceTimer ??= setTimeout(() => settle({ ok: false, output: stdout, error: abortedMessage() + (stderr ? `\n${stderr}` : "") }), 6500);
         };
-        ctx.signal?.addEventListener("abort", onAbort, { once: true });
-
-        const timeoutMsg = looksLikeLongRunningServer(args.command)
-          ? `Command timed out after ${timeoutMs}ms. This looks like a long-running server — it never exits, so a bigger timeoutMs won't help. Re-run the SAME command with runInBackground:true: it launches detached, returns immediately with a pid + log path, and keeps serving. Then read the log to confirm it came up. (Do NOT tell the user the server can't start — it can.)`
-          : `Command timed out after ${timeoutMs}ms — it may be interactive or long-running. Re-run with non-interactive flags (e.g. --yes / -y), pass a larger timeoutMs, or use runInBackground:true for a server/watcher.`;
-        timeout = setTimeout(() => {
-          killed = true;
-          killTree();
-          // Last resort: if orphaned children still hold the pipes open and
-          // 'close' never arrives, force-resolve so the agent loop is never stuck.
-          forceTimer = setTimeout(() => settle({ ok: false, output: stdout, error: timeoutMsg + (stderr ? `\n${stderr}` : "") }), 3000);
-        }, timeoutMs);
-
-        child.stdout?.on("data", (buf: Buffer) => {
-          stdoutBytes += buf.length;
-          if (stdoutBytes <= maxOutput) stdout += buf.toString("utf8");
-        });
-        child.stderr?.on("data", (buf: Buffer) => {
-          stderrBytes += buf.length;
-          if (stderrBytes <= maxOutput) stderr += buf.toString("utf8");
-        });
-        child.on("error", (err) => settle({ ok: false, output: stdout, error: err.message + (stderr ? `\n${stderr}` : "") }));
+        watch.signal.addEventListener("abort", onAbort, { once: true });
+        if (watch.signal.aborted) onAbort();
+        child.stdout?.on("data", (buf: Buffer) => { stdoutBytes += buf.length; if (stdoutBytes <= maxOutput) stdout += buf.toString("utf8"); });
+        child.stderr?.on("data", (buf: Buffer) => { stderrBytes += buf.length; if (stderrBytes <= maxOutput) stderr += buf.toString("utf8"); });
+        child.on("error", (error) => settle({ ok: false, output: stdout, error: error.message + (stderr ? `\n${stderr}` : "") }));
         child.on("close", (code) => {
-          if (killed) {
-            settle({ ok: false, output: stdout, error: timeoutMsg + (stderr ? `\n${stderr}` : "") });
-            return;
-          }
-          const ok = code === 0;
-          settle({
-            ok,
-            output: stdout + (stderr ? `\n[stderr]\n${stderr}` : ""),
-            error: ok ? undefined : `exit code ${code}`,
-            metadata: { exitCode: code, stdoutBytes, stderrBytes, truncated: stdoutBytes > maxOutput || stderrBytes > maxOutput },
-          });
+          if (watch.signal.aborted) return settle({ ok: false, output: stdout, error: abortedMessage() + (stderr ? `\n${stderr}` : "") });
+          settle({ ok: code === 0, output: stdout + (stderr ? `\n[stderr]\n${stderr}` : ""), error: code === 0 ? undefined : `exit code ${code}`, metadata: { exitCode: code, stdoutBytes, stderrBytes, truncated: stdoutBytes > maxOutput || stderrBytes > maxOutput } });
         });
       });
     },

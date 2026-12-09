@@ -9,6 +9,8 @@ import type { SubprocessPolicy } from "../utils/subprocess";
 
 export interface ToolContext {
   subprocess?: SubprocessPolicy;
+  /** Revalidate repository authorization immediately before async child dispatch. */
+  beforeSubprocessStart?: () => Promise<void>;
   cwd: string;
   signal?: AbortSignal;
   onProgress?: (chunk: string) => void;

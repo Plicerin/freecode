@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `a5cfa0f` plus unreleased dependency and execution hardening · **Published package:** `0.1.15` (new hardening changes are unreleased)
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `23fe4f3` plus unreleased Docker sandboxing · **Published package:** `0.1.15` (new hardening changes are unreleased)
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -16,7 +16,7 @@ bun test --timeout 30000
 bun run src/cli.tsx --provider mock
 ```
 
-The automated suite contains **1,016 tests across 145 files**, including 35 new verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
+The automated suite contains **1,034 locally passing tests and 9 opt-in Docker integration tests across 147 files**, including 35 new verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
 
 The December maintenance update makes icon assertions use the active icon set. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 
@@ -33,6 +33,8 @@ Release validation on Windows, 2026-12-09: `bun test --timeout 30000` passed all
 
 Unreleased hardening validation on Windows, 2026-12-09: **1,016 passed, 0 failed across 145 files** (31 added regressions); typecheck passed; frozen lockfile install made no changes; `bun audit --json` reported no advisories. The Node bundle built successfully; a clean local tarball install passed startup/mock/budget smoke checks on Node 22.23.1 and npm production audit reported zero vulnerabilities. These results are local; updated remote CI has not run yet.
 
+Docker sandbox validation on Windows, 2026-12-09: **1,034 passed, 9 skipped, 0 failed across 147 files**; typecheck passed. The 18 portable sandbox regressions passed. The Node bundle built and startup/mock/budget smoke passed on Node 22.23.1. The 9 live Docker tests were skipped because Docker is unavailable locally; the new dedicated CI job has not run for this uncommitted change.
+
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
 
 ## Security update
@@ -47,7 +49,7 @@ Regression coverage: `endpoint-trust.test.ts`, `scoped-permissions.test.ts`, `ap
 
 ## Unreleased dependency and execution hardening
 
-The current checkout upgrades Zod to 4 and `diff` to 8, migrates record schemas and provider JSON Schema conversion, removes unused gRPC dependencies (the server is still an HTTP placeholder), and refreshes patched transitive packages. A `shell-quote` override keeps the development lockfile patched without forcing incompatible `ws` major versions. CI now audits the full dependency tree. No package release or website publication is part of this change.
+The current checkout upgrades Zod to 4 and `diff` to 8, migrates record schemas and provider JSON Schema conversion, removes unused gRPC dependencies (the server is still an HTTP placeholder), and refreshes patched transitive packages. A `shell-quote` override keeps the development lockfile patched without forcing incompatible `ws` major versions. CI now audits the full dependency tree. These changes were committed in `23fe4f3`; no new npm release was published.
 
 Bash and all verification routes now require repository trust followed by exact-command approval in manual/auto mode. Trust binds the canonical root to a monitored content fingerprint; persistent trust is user-owned, while shell grants stay in memory and include that fingerprint. Pre-dispatch checks reject changed contents/directories. Automatic checks, goal acceptance checks, and manual `/verify` use the same path; absent security context and noninteractive confirmations fail closed. Explicit bypass skips those gates.
 
@@ -55,7 +57,17 @@ Bash and all verification routes now require repository trust followed by exact-
 
 New regressions live in `repository-trust.test.ts`, `subprocess-security.test.ts`, and `dependency-security.test.ts`; approval-preview and verification-coverage tests also exercise the real agent dispatch/gate paths. Coverage includes separate trust/command denial, remembered grants and changed scripts, persistence/corruption, review-time edits, cancellation, environment stripping/forwarding, timeout ceilings, owned descendant shutdown, oversized protocol/tool inputs, and malformed patch parsing.
 
-Trust is not a complete attestation of ignored files, installed dependencies, symlink targets, or external code. Approved commands, user hooks, and MCP servers still have OS-user privileges; environment filtering does not hide credential files. Escaped descendants, already-exited parents, and intentional background jobs require stronger lifecycle/OS containment. Hooks/MCP startup is authorized by user configuration, not the repository-trust gate. An OS sandbox remains open.
+Trust is not a complete attestation of ignored files, installed dependencies, symlink targets, or external code. Approved commands, user hooks, and MCP servers still have OS-user privileges; environment filtering does not hide credential files. Escaped descendants, already-exited parents, and intentional background jobs require stronger lifecycle/OS containment. Hooks/MCP startup is authorized by user configuration, not the repository-trust gate. Native OS backends remain open; the opt-in Docker backend described below adds subprocess isolation.
+
+## Unreleased Docker sandbox
+
+`subprocess.sandbox` now supports strict `off`/`docker` policies. The Docker backend requires a cached immutable Linux image, a local engine, seccomp and working cgroup resource controls. No automatic image pulls, remote contexts, arbitrary Docker flags, extra host mounts, or host fallback are permitted. Commands use Linux `/bin/sh`; project files mount at `/workspace`. The image supplies the toolchain, not the Windows host.
+
+The shared async launcher covers Bash, verification, lifecycle hooks and stdio MCP. It pins the project root, isolates Docker client configuration and child environments, rejects workspace IPC/escaping links, applies a read-only container root plus nonroot/no-new-privileges/capability restrictions, and caps CPU, memory, PID count and tmpfs. Setup is cancellable within deadlines. Owned containers are removed on completion, cancellation and shutdown; sandboxed background Bash is refused. MCP calls fail closed after a sandbox-policy change until the app restarts. Approval previews and `/doctor` expose the configured boundary.
+
+This is subprocess isolation, not isolation of the host agent or its built-in file/web tools. The entire mounted project remains readable (including secrets and `.git`) and writable unless explicitly read-only; there is no project disk quota. Network is off by default; `bridge` is unrestricted container networking. Runtime/kernel vulnerabilities, daemon failures and abrupt application/OS death remain limits. See README for setup, image compatibility, exact defaults and cleanup commands.
+
+`docker-sandbox.test.ts` adds 18 policy/failure/lifecycle regressions. `docker-sandbox.integration.test.ts` adds 9 real containment tests for host-file/rootfs denial, network denial, kernel/resource controls, read-only workspaces, checks/hooks, detached descendants, MCP and host IPC. A dedicated Ubuntu Docker CI job enables them explicitly and fails when prerequisites are missing. Live integration tests were skipped locally because Docker is not installed; no remote CI result is claimed for this uncommitted change.
 
 ## Runtime and packaging
 
@@ -93,7 +105,7 @@ freecode is a coding agent built with TypeScript, Bun, and Ink/React. It provide
 1. **Measure local-model coding capability.** The June handover records an Opus 4.1/OpenRouter Tauri build and failures with 14B Ollama models. The repository has no checked-in follow-up establishing whether Devstral or a coder model served through `llama-server --jinja` can complete the representative task. Those historical observations do not establish current model capability. Record the model, server version, template, request, edits, tool results, final diff, and independent build/test outcome.
 2. **Extend verification integrations.** Content tracking and all-file membership checks have shipped. Add dependency-graph checks, framework-specific asset mapping, and browser acceptance tasks as needed. Custom rules declare coverage; they do not measure it. Snapshots omit ignored/generated/sensitive files and symlinks, are limited to the task root and 10,000 files / 64 MiB, and prevent verified confidence when incomplete. Standalone workflows still need post-run verification. Passing checks cannot establish every requested behavior.
 3. **Add interactive REPL coverage and reduce coupling.** `src/commands/repl.tsx` remains about 3,000 lines. Model filtering/windowing, transcript restoration, paste handling, and approval helpers have tests; keyboard-driven picker and goal orchestration flows need integration coverage.
-4. **Handle long jobs explicitly and add OS containment.** Bash and verification default to 120 seconds; user `subprocess.timeoutMs` caps foreground Bash/hooks and sets verification deadlines, up to 600,000 ms. Long builds need a larger timeout and sufficient shared budget. Persistent servers/watchers should use `runInBackground:true`. Cancellation is cooperative, and detached processes can outlive a task. USD uses bundled estimated pricing, not an invoice guarantee; utility commands and separate background accounts are outside a running task's account.
+4. **Validate container isolation across platforms and complete lifecycle handling.** Docker isolation is opt-in; live local Docker validation and Windows/macOS container CI remain open. Native OS backends and crash-proof container leases are not implemented. Bash and verification default to 120 seconds; user `subprocess.timeoutMs` caps foreground Bash/hooks and sets verification deadlines, up to 600,000 ms. Long builds need a larger timeout and sufficient shared budget. Persistent servers/watchers should use `runInBackground:true`. Cancellation is cooperative, and detached processes can outlive a task. USD uses bundled estimated pricing, not an invoice guarantee; utility commands and separate background accounts are outside a running task's account.
 5. **Complete optional integrations as needed.** Bedrock requires SigV4 signing, Vertex requires service-account authentication, and `serve` remains an HTTP health placeholder without gRPC/protobuf streaming. MCP supports stdio; HTTP/SSE transport remains planned.
 
 CI is configured to run dependency audit, typecheck and tests on Ubuntu, plus packed-package smoke checks on Node 20 and 22. A Windows/macOS CI matrix remains open even after local Windows verification. See [ROADMAP.md](ROADMAP.md) for other deferred features and reliability work.

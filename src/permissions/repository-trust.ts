@@ -84,7 +84,7 @@ export async function executionApproval(command: string, cwd: string, security: 
   if (isAbsolute(rel) || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || resolve(root, rel) !== actual) throw new Error("Execution directory is outside the trusted repository.");
   const identity = await repositoryIdentity(root, signal, actual);
   if (!await (security.trust ?? defaultRepositoryTrust).authorize(identity, security.promptUser, signal)) throw new Error("Repository trust was denied; command did not run.");
-  const request = createApprovalRequest("Bash", { command, cwd: actual, repository: identity.root, fingerprint: identity.fingerprint, packageScripts: identity.scripts, subprocess: security.subprocess ?? {}, arguments: argumentsSnapshot }, "confirm", actual, signal);
+  const request = createApprovalRequest("Bash", { command, cwd: actual, repository: identity.root, fingerprint: identity.fingerprint, packageScripts: identity.scripts, subprocess: security.subprocess ?? {}, sandboxBoundary: security.subprocess?.sandbox?.mode === "docker" ? { hostWorkspace: identity.root, containerWorkspace: "/workspace", shell: "/bin/sh (Linux)", policy: security.subprocess.sandbox, backgroundBash: "unavailable" } : "off: host execution", arguments: argumentsSnapshot }, "confirm", actual, signal);
   const decision = await abortable(security.permission.decide(request, security.promptUser), signal);
   if (decision === "deny") { security.permission.rememberDenied(request); throw new Error("Execution command approval was denied; command did not run."); }
   return { valid: async () => {

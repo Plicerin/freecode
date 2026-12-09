@@ -266,24 +266,24 @@ export function resolveQuickVerify(cwd: string, configQuick?: string | string[])
   return { commands: [], source: "none" };
 }
 
-function runOne(command: string, cwd: string, signal?: AbortSignal, policy?: SubprocessPolicy): Promise<{ code: number; output: string }> {
+async function runOne(command: string, cwd: string, signal?: AbortSignal, policy?: SubprocessPolicy, beforeStart?: () => Promise<void>): Promise<{ code: number; output: string }> {
+  const deadline = createDeadline(signal, policy?.timeoutMs ?? 120000);
+  const finish = (result: { code: number; output: string }) => { deadline.clear(); return ({ ...result, code: deadline.signal.aborted ? 1 : result.code, output: redactSecrets(result.output + (deadline.timedOut() ? "\nVerification timed out." : "")).text }); };
+  let child: Awaited<ReturnType<typeof spawnSubprocess>>;
+  try {
+    const inv = spawnArgs(command, undefined, policy);
+    child = await spawnSubprocess(inv.file, inv.args, { shell: inv.useShell, cwd, signal: deadline.signal, policy, beforeStart, stdio: ["ignore", "pipe", "pipe"] });
+  } catch (e) {
+    return finish({ code: 1, output: String(e) });
+  }
   return new Promise((resolve) => {
-    const deadline = createDeadline(signal, policy?.timeoutMs ?? 120000);
-    const finish = (result: { code: number; output: string }) => { deadline.clear(); resolve({ ...result, code: deadline.signal.aborted ? 1 : result.code, output: redactSecrets(result.output + (deadline.timedOut() ? "\nVerification timed out." : "")).text }); };
-    let child: ReturnType<typeof spawnSubprocess>;
-    try {
-      const inv = spawnArgs(command);
-      child = spawnSubprocess(inv.file, inv.args, { shell: inv.useShell, cwd, signal: deadline.signal, policy, stdio: ["ignore", "pipe", "pipe"] });
-    } catch (e) {
-      return finish({ code: 1, output: String(e) });
-    }
     let output = "";
     const cap = 200_000;
     const onData = (b: Buffer) => { if (output.length < cap) output += b.toString("utf8"); };
     child.stdout?.on("data", onData);
     child.stderr?.on("data", onData);
-    child.on("error", (e) => finish({ code: 1, output: output + String(e) }));
-    child.on("close", (code) => finish({ code: code ?? 1, output }));
+    child.on("error", (e) => resolve(finish({ code: 1, output: output + String(e) })));
+    child.on("close", (code) => resolve(finish({ code: code ?? 1, output })));
   });
 }
 
@@ -298,8 +298,9 @@ async function runVerifyInner(plan: VerifyPlan, cwd: string, signal?: AbortSigna
   const ran: string[] = [];
   for (const command of plan.commands) {
     if (!security) return { ok: false, ranCommands: ran, failedCommand: command, output: "Verification requires repository trust and command approval context; nothing ran." };
+    let approval: Awaited<ReturnType<typeof executionApproval>>;
     try {
-      const approval = await executionApproval(command, cwd, security, signal);
+      approval = await executionApproval(command, cwd, security, signal);
       if (!await approval.valid()) return { ok: false, ranCommands: ran, failedCommand: command, output: "Repository contents or execution directory changed during approval; request approval again." };
     } catch (error) {
       if (signal?.aborted) throw error;
@@ -308,7 +309,7 @@ async function runVerifyInner(plan: VerifyPlan, cwd: string, signal?: AbortSigna
     budget?.takeTool();
     if (signal?.aborted) return { ok: false, ranCommands: ran, failedCommand: command, output: "Verification cancelled" };
     ran.push(command);
-    const { code, output } = await runOne(command, cwd, signal, security.subprocess);
+    const { code, output } = await runOne(command, cwd, signal, security.subprocess && { ...security.subprocess, projectRoot: security.repositoryRoot ?? cwd }, async () => { if (!await approval.valid()) throw new Error("Repository contents changed during subprocess startup; request approval again."); });
     if (code !== 0) {
       return { ok: false, ranCommands: ran, failedCommand: command, output };
     }

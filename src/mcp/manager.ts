@@ -17,7 +17,7 @@ export interface McpServerStatus {
  * freecode Tools and aggregating connection status for display.
  */
 export class McpManager {
-  constructor(private readonly subprocess?: SubprocessPolicy) {}
+  constructor(private readonly subprocess?: SubprocessPolicy, private readonly projectRoot: string = process.cwd()) {}
   private clients: McpClient[] = [];
   private readonly _tools: Tool[] = [];
   private readonly _status: McpServerStatus[] = [];
@@ -46,7 +46,7 @@ export class McpManager {
     const existing = this._status.find((s) => s.name === name);
     if (existing?.ok) return existing; // already loaded — don't double-add tools
     if (existing) this._status.splice(this._status.indexOf(existing), 1); // retry a failed one
-    const client = new McpClient({ name, command: cfg.command, args: cfg.args, env: cfg.env, subprocess: this.subprocess });
+    const client = new McpClient({ name, command: cfg.command, args: cfg.args, env: cfg.env, cwd: this.projectRoot, subprocess: this.subprocess && { ...this.subprocess, projectRoot: this.projectRoot } });
     try {
       await client.start();
       const defs = await client.listTools();

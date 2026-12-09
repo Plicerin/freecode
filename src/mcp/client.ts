@@ -1,5 +1,7 @@
 import type { ChildProcess } from "node:child_process";
 import { spawnSubprocess, terminateSubprocess, type SubprocessPolicy } from "../utils/subprocess";
+import { SandboxSchema } from "../config/schema";
+import { createDeadline } from "../utils/abort";
 import { debug } from "../utils/debug";
 
 export interface McpToolDef {
@@ -40,47 +42,61 @@ const PROTOCOL_VERSION = "2024-11-05";
 export class McpClient {
   readonly name: string;
   private proc?: ChildProcess;
+  private startup?: AbortController;
   private nextId = 1;
   private readonly pending = new Map<number, Pending>();
   private buffer = "";
   private closed = false;
+  readonly sandboxBoundary: string;
 
   constructor(private readonly opts: McpClientOptions) {
     this.name = opts.name;
+    this.sandboxBoundary = JSON.stringify(SandboxSchema.parse(opts.subprocess?.sandbox ?? { mode: "off" }));
   }
 
   /** Spawn the server and perform the MCP initialize handshake. */
   async start(timeoutMs = 15_000): Promise<void> {
-    const proc = spawnSubprocess(this.opts.command, this.opts.args ?? [], {
-      env: this.opts.env,
-      policy: this.opts.subprocess,
-      cwd: this.opts.cwd,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    this.proc = proc;
+    if (this.closed || this.startup || this.proc) throw new Error(`MCP server '${this.name}' cannot be started twice.`);
+    this.startup = new AbortController();
+    const watch = createDeadline(this.startup.signal, timeoutMs);
+    try {
+      const proc = await spawnSubprocess(this.opts.command, this.opts.args ?? [], {
+        signal: watch.signal,
+        env: this.opts.env,
+        policy: this.opts.subprocess,
+        cwd: this.opts.cwd,
+        stdio: ["pipe", "pipe", "pipe"],
+      });
+      this.proc = proc;
+      watch.signal.throwIfAborted();
 
-    proc.stdout?.setEncoding("utf8");
-    proc.stdout?.on("data", (chunk: string) => this.onData(chunk));
-    proc.stderr?.on("data", (chunk: Buffer) =>
-      debug.log(`[mcp:${this.name}] ${chunk.toString().trim()}`),
-    );
-    proc.on("exit", (code) => this.failAll(new Error(`MCP server '${this.name}' exited (code ${code})`)));
-    proc.on("error", (err) => this.failAll(err instanceof Error ? err : new Error(String(err))));
-    // A write racing server death emits EPIPE on stdin; without a listener that's an
-    // unhandled stream error → the whole TUI crashes. Swallow it (exit/error handle
-    // the real failure).
-    proc.stdin?.on("error", (err) => debug.warn(`[mcp:${this.name}] stdin error`, String(err)));
+      proc.stdout?.setEncoding("utf8");
+      proc.stdout?.on("data", (chunk: string) => this.onData(chunk));
+      proc.stderr?.on("data", (chunk: Buffer) =>
+        debug.log(`[mcp:${this.name}] ${chunk.toString().trim()}`),
+      );
+      proc.on("exit", (code) => this.failAll(new Error(`MCP server '${this.name}' exited (code ${code})`)));
+      proc.on("error", (err) => this.failAll(err instanceof Error ? err : new Error(String(err))));
+      // A write racing server death emits EPIPE on stdin; without a listener that's an
+      // unhandled stream error → the whole TUI crashes. Swallow it (exit/error handle
+      // the real failure).
+      proc.stdin?.on("error", (err) => debug.warn(`[mcp:${this.name}] stdin error`, String(err)));
 
-    await this.request(
-      "initialize",
-      {
-        protocolVersion: PROTOCOL_VERSION,
-        capabilities: {},
-        clientInfo: { name: "freecode", version: "0.1.0" },
-      },
-      timeoutMs,
-    );
-    this.notify("notifications/initialized");
+      await this.request(
+        "initialize",
+        {
+          protocolVersion: PROTOCOL_VERSION,
+          capabilities: {},
+          clientInfo: { name: "freecode", version: "0.1.0" },
+        },
+        timeoutMs,
+      );
+      this.notify("notifications/initialized");
+    } catch (error) {
+      await this.close();
+      if (watch.timedOut()) throw new Error(`MCP '${this.name}' startup timed out after ${timeoutMs}ms`);
+      throw error;
+    } finally { watch.clear(); this.startup = undefined; }
   }
 
   async listTools(): Promise<McpToolDef[]> {
@@ -100,8 +116,9 @@ export class McpClient {
   }
 
   async close(): Promise<void> {
-    if (!this.proc) return;
     this.closed = true;
+    this.startup?.abort(new Error("MCP startup was cancelled."));
+    if (!this.proc) return;
     try { this.proc.stdin?.end(); } catch { /* ignore */ }
     await terminateSubprocess(this.proc);
   }

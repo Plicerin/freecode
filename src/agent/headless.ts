@@ -37,6 +37,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   const config = loadConfig({ flags: opts.flags, cwd });
   const provider = buildProvider(config);
   const tools = buildToolRegistry({
+    bash: { subprocess: config.subprocess },
     webSearch: {
       tavilyKey: process.env.TAVILY_API_KEY,
       exaKey: process.env.EXA_API_KEY,
@@ -45,7 +46,7 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
     },
   });
 
-  const mcp = new McpManager(config.subprocess);
+  const mcp = new McpManager(config.subprocess, cwd);
   await mcp.startAll(config.mcpServers);
   const summary = mcp.summary();
   if (summary) opts.sink(`[${summary}]\n`, "err");

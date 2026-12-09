@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Project status (2026-12-09): npm v0.1.15; execution hardening is unreleased.** The checkout adds patched dependencies, repository trust and verification-command approval, filtered subprocess environments, and process-tree cancellation to the released endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
+> **Project status (2026-12-09): npm v0.1.15; execution hardening is unreleased.** The checkout adds patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing to the released endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -204,7 +204,7 @@ Bash has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped sh
 
 Denials identify the complete arguments and working directory. Allow-always grants cover one file/search root, one WebFetch origin, or one exact shell/external/search call. Only resource-scoped read grants persist per project; legacy tool-wide grants are ignored. The approval panel contains the full validated arguments: use ↑/↓ or PgUp/PgDn to inspect all pages. Terminal controls and bidi overrides appear as escaped text.
 
-File tools, attachments, and searches default to the current project roots. They resolve symlinks before access and block common credential/configuration files such as `.env`, private-key files, `.ssh`, and `.git`. Extra roots and sensitive-file access require user settings. Approved shell commands, lifecycle hooks, and external MCP tools are not an OS sandbox; their own code can access resources outside the file-tool scopes.
+File tools, attachments, and searches default to the current project roots. They resolve symlinks before access and block common credential/configuration files such as `.env`, private-key files, `.ssh`, and `.git`. Extra roots and sensitive-file access require user settings. Shell commands, lifecycle hooks, and external MCP tools run on the host by default and can access resources outside the file-tool scopes. The opt-in Docker sandbox below adds a subprocess isolation boundary.
 
 ## Endpoint trust and access scopes
 
@@ -232,7 +232,7 @@ Roots resolve relative to the active project; add an absolute path to authorize 
 
 In this checkout, Bash and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval; trusted unattended execution requires explicit `bypass`.
 
-The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered trust and exact-command grants. Contents and the canonical working directory are rechecked after approval and before dispatch; a change during review prevents execution.
+The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered trust and exact-command grants. Contents and the canonical working directory are rechecked after approval, after asynchronous sandbox setup, and before dispatch; a change during review prevents execution.
 
 Allow-once trusts that content snapshot for the session. Allow-always stores its fingerprint in user `~/.freecode/repository-trust.json`; projects cannot declare themselves trusted. Shell command grants stay in memory and include the fingerprint. To revoke saved trust, remove the project's entry from that file and restart freecode. Invalid trust JSON is refused.
 
@@ -257,7 +257,57 @@ Forward required variables explicitly in **user** settings:
 
 Foreground Bash and each verification command default to 120 seconds. `subprocess.timeoutMs` sets verification timeouts and a ceiling for foreground Bash and hooks (maximum 600,000 ms). Bash can request a shorter timeout; hooks retain their own 30-second default. Esc cancels manual `/verify`. Cancellation and deadlines terminate owned Unix process groups or use Windows `taskkill /T /F`; MCP shutdown uses the same tree cleanup. Requests/protocol buffers and tool inputs also have bounds: MCP stdio messages are capped at 8 MiB; tool arguments at 1 MiB combined text, 10,000 entries per collection, 50,000 nodes, and depth 64 before validation. Workflows allow at most 32 stages, 32 tasks per stage, and 32 tasks total at execution.
 
-These controls do not restrict filesystem or network access, CPU, memory, or disk use at the OS level. Explicit `runInBackground:true` jobs intentionally outlive their task and are not stopped by its deadline. Descendants that escape a process group/tree or outlive an exited parent can evade cleanup. User-configured hooks and MCP servers run with the user's privileges; repository trust is not an additional approval gate for their startup. Bypass skips trust and approvals but retains environment filtering and normal foreground timeout handling.
+With sandbox mode off, these controls do not restrict filesystem or network access, CPU, memory, or disk use at the OS level. Explicit `runInBackground:true` jobs intentionally outlive their task and are not stopped by its deadline. Descendants that escape a process group/tree or outlive an exited parent can evade cleanup. User-configured hooks and MCP servers run with the user's privileges; repository trust is not an additional approval gate for their startup. Bypass skips trust and approvals but retains environment filtering and normal foreground timeout handling.
+
+## Docker sandbox (unreleased)
+
+Set `subprocess.sandbox.mode` to `docker` in **user** settings to run Bash, verification, hooks, and stdio MCP servers in Linux containers. Omission or `{ "mode": "off" }` retains host execution. Container mode is opt-in and stays enforced even in permission `bypass`; repository trust and command approval remain independent gates in manual/auto mode. Startup errors never retry a command on the host.
+
+Install a current Docker Engine or Docker Desktop using Linux containers, with a running **local** engine, seccomp, and working memory/swap, CPU, and PID limits. Docker must be on an absolute PATH entry outside the project, or specified by an absolute user `dockerPath`. Remote contexts/`DOCKER_HOST` are not used. A private Docker configuration directory prevents ambient contexts, proxies, and registry credentials from changing the launch. freecode does not install Docker, pull images, or build images automatically.
+
+Prepare a trusted toolchain image yourself and copy its immutable ID:
+
+```sh
+docker pull node:22-bookworm-slim
+docker image inspect --format "{{.Id}}" node:22-bookworm-slim
+```
+
+Use the printed `sha256:...` value in settings (the all-zero value below is a placeholder):
+
+```jsonc
+{
+  "subprocess": {
+    "sandbox": {
+      "mode": "docker",
+      "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
+      "network": "none",
+      "workspace": "read-write",
+      "memoryMb": 1024,
+      "cpus": 2,
+      "pidsLimit": 128,
+      "tmpMb": 128
+    }
+  }
+}
+```
+
+Image IDs and `repository@sha256:...` digests are accepted; mutable tags are refused. The pinned Linux image must already be cached and must not declare writable volumes. Unknown sandbox options and unsupported engine capabilities fail closed. The selected image needs the commands your project uses; a Node image does not include Bun, Rust, Python, or your project's dependencies automatically. Native Windows commands and Windows-built dependencies may need a different Linux toolchain/image.
+
+Each managed command gets a fresh container with a read-only root filesystem, no added capabilities, `no-new-privileges`, the engine's seccomp filter, an unprivileged numeric user, an init process, bounded `/tmp`, and the declared CPU/memory/PID ceilings. Docker daemon log storage is disabled; freecode captures bounded output. Network defaults to `none`; explicit user `bridge` enables ordinary container networking, including access that may reach the local network. This is not a domain allowlist.
+
+The **entire selected project** is bind-mounted at `/workspace`; nested command directories map below it. No host home, Docker socket, SSH agent, or extra read/write roots are mounted. Submounts are disabled. Host sockets/FIFOs/devices and existing symlinks/junctions escaping the workspace are refused, with a 250,000-entry safety-inventory ceiling. Filesystem/home/temporary-directory roots and ambiguous mount paths are refused. Current-user workspace permissions must allow the container user to access it. Host absolute paths embedded in shell text are not rewritten; use Linux syntax and project-relative paths. Direct MCP argument paths within the project are mapped to `/workspace`.
+
+The container can read **all project contents, including `.env`, `.git`, credentials, and ignored files in that directory**. With `read-write`, it can modify/delete those contents. Use a clean checkout without secrets or choose `read-only`; workspace writes have no disk quota. These settings govern subprocesses. Built-in file/web tools and provider calls run in the host agent and retain their own permission/endpoint policies. Images and the Docker runtime remain part of the trusted computing base; container isolation is not a guarantee against kernel/runtime exploits.
+
+Only explicitly forwarded environment variables and portable locale/terminal settings enter the container; host PATH/home/startup variables are not copied by default. Container HOME/TMPDIR are `/tmp`. Credential forwarding remains an explicit opt-in. Newlines/NUL in Docker environment values are refused.
+
+Sandbox setup is asynchronous and counts toward foreground deadlines. Cancellation, timeout, MCP shutdown, and ordinary command exit force-remove the owned container and its descendants, including processes detached inside it. `runInBackground:true` is refused in sandbox mode. MCP servers remain alive only for their configured session lifecycle; restart freecode after sandbox-policy changes. A server created under a different policy is closed and refused when called. `/doctor` displays the configured sandbox; Bash/verification approval previews show image, network/resources, and host/container workspace mapping.
+
+Cleanup is best effort during daemon outages, forced termination, or OS crashes. Inspect leftovers with `docker ps -a --filter label=org.freecode.sandbox=true`, review them, and remove individual containers with `docker rm -f <container-id>`. Container creation never executes the project command; only a successful, still-authorized launch starts it. No native Windows AppContainer or macOS/Linux native backend is included.
+
+Policy/failure tests run everywhere. Nine real containment tests in `tests/docker-sandbox.integration.test.ts` are opt-in locally and required by the Docker CI job: set `FREECODE_SANDBOX_INTEGRATION=1` and `FREECODE_SANDBOX_IMAGE` to a cached immutable Node image ID, then run that file. When explicitly enabled, missing Docker/image/kernel support fails the tests instead of skipping. The local Windows machine used for this change has no Docker installation, so live container tests have not run here.
+
+The launcher follows Docker's documented [container security/resource flags](https://docs.docker.com/reference/cli/docker/container/run/) and [nonrecursive bind-mount semantics](https://docs.docker.com/engine/storage/bind-mounts/).
 
 ## Hooks
 
@@ -348,7 +398,7 @@ Use `/scan` to discover Ollama and llama-server endpoints, pick a server and mod
 
 ## Development checks
 
-Use Bun 1.3.13, matching CI. The suite has 1,016 tests across 145 files; run `bun test --timeout 30000` and `bun run typecheck`. CI also runs `bun audit`. The hardening update moves Zod to 4 and `diff` to 8, uses Zod's native JSON Schema conversion, removes unused gRPC/protobuf dependencies, and resolves patched development dependencies. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
+Use Bun 1.3.13, matching CI. The local suite result is 1,034 passed and 9 Docker integration tests skipped across 147 files; run `bun test --timeout 30000` and `bun run typecheck`. CI also runs `bun audit`. The hardening update moves Zod to 4 and `diff` to 8, uses Zod's native JSON Schema conversion, removes unused gRPC/protobuf dependencies, and resolves patched development dependencies. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
 
 CI runs on Ubuntu. Windows/macOS CI coverage and keyboard-driven REPL integration tests remain open.
 

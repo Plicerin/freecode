@@ -78,10 +78,28 @@ export const PermissionScopesSchema = z.object({
   allowSensitiveFiles: z.boolean().optional(),
 });
 
+/** Docker is opt-in; unknown security options must never silently disappear. */
+export const SandboxSchema = z.discriminatedUnion("mode", [
+  z.object({ mode: z.literal("off") }).strict(),
+  z.object({
+    mode: z.literal("docker"),
+    image: z.string().regex(/^(?:[a-zA-Z0-9][a-zA-Z0-9._/:\-]*@)?sha256:[a-f0-9]{64}$/, "Use a cached immutable image ID or repository digest"),
+    network: z.enum(["none", "bridge"]).default("none"),
+    workspace: z.enum(["read-write", "read-only"]).default("read-write"),
+    memoryMb: z.number().int().min(64).max(32768).default(1024),
+    cpus: z.number().min(0.1).max(32).default(2),
+    pidsLimit: z.number().int().min(16).max(1024).default(128),
+    tmpMb: z.number().int().min(16).max(1024).default(128),
+    dockerPath: z.string().min(1).optional(),
+  }).strict(),
+]);
+export type SandboxConfig = z.infer<typeof SandboxSchema>;
+
 export const SubprocessSchema = z.object({
+  sandbox: SandboxSchema.optional(),
   inheritEnv: z.array(z.string().regex(/^[A-Za-z_][A-Za-z0-9_]*$/)).max(100).optional(),
   timeoutMs: z.number().int().positive().max(600_000).optional(),
-});
+}).strict();
 
 export const SettingsSchema = z.object({
   subprocess: SubprocessSchema.optional(),
