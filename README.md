@@ -40,6 +40,8 @@ Enable shared cross-session memory by writing `~/.freecode/settings.json` (Honch
 
 Memory is scoped per project, so sessions and machines working on the same project can share context without leaking one project's work into another; it's fail-soft, so freecode runs fine without it. Other config (vault keys, session logs) lives in `~/.freecode/` — copy `vault.json` + `vault.key` together to carry device-mode provider keys over.
 
+Unreleased source isolates the local fallback cache by normalized Honcho endpoint (including base path), workspace, human peer, project and credential identity. Changing any of these selects a separate entry; rotating a key requires fresh recall. Version 2 uses opaque hashed identity keys. Older workspace/project-only entries are ignored and discarded on the next successful cache write rather than migrated. Recalled text in `~/.freecode/memory-cache.json` remains plaintext; identity hashing is not encryption or remote authorization. This does not change Honcho's shared assistant peer for a project.
+
 The repository's `install.sh` and `install.ps1` scripts install the same published package and can also configure Honcho. A standalone binary (no runtime at all) is `bun run build:exe` → `dist/freecode`.
 
 ## Providers
@@ -445,6 +447,10 @@ Startup uses a compact core of safety, tool-use, editing and verification rules.
 Recalled memory gets up to 15% of the window, capped at 1,500 estimated tokens and reduced further by available space. Shortening or omitting optional context is reported. Tool schemas are never silently truncated or removed to force a request to fit.
 
 Request estimates include system text and included memory, complete converted Zod or raw MCP tool schemas and descriptions, conversation text, tool-call arguments/IDs/results, message framing and image allowances. Output is capped by the remaining estimated context and `FREECODE_MAX_OUTPUT_TOKENS`; compaction requests are bounded too. Anthropic's required OAuth identity prefix is included before context/cost estimation. Extended thinking stays inside an explicit output cap; its budget is reduced or omitted when the allowance cannot fit the minimum thinking budget plus answer headroom ([Anthropic budget rules](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)). USD reservations use the same component estimator. This remains a character-based estimate with fixed image allowances, not an exact tokenizer, invoice guarantee or guarantee against provider template overhead.
+
+Streamed usage accumulates within each provider request, including separate cached-input and output updates. A new attempt or tool turn resets the context gauge while session costs stay cumulative. Cached tokens occupy the context window; OpenAI/Gemini prompt totals are split into cached and uncached buckets to avoid double counting. Thinking is a subset of output. Providers without usage retain heuristic UI estimates.
+
+Compaction includes required provider identity text before sizing its request. A replacement summary requires nonempty text and a successful completion signal; truncated, filtered, disconnected, errored, tool-requesting or cancelled responses are rejected. Failure is reported and no replacement summary is applied. The agent may still trim history separately to fit a request, with a visible notice. Summary input is bounded using the beginning and end of the conversation, so middle content may be omitted; compaction is not lossless.
 
 Overflow messages separate startup/tool overhead, oversized user input and accumulated history, with a component breakdown and reserved reply allowance. `/new` cannot fix startup overhead that exceeds the loaded window; increase that window or select another model. Freecode does not change Ollama settings automatically.
 

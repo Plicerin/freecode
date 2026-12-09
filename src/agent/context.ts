@@ -64,26 +64,31 @@ export class ContextTracker extends EventEmitter {
     this.pricing = pricing;
   }
 
-  // The most recent turn's usage (NOT summed). `input` is the full prompt the
-  // provider saw — i.e. how full the context window currently is — so this is the
-  // right basis for the live context-fill gauge (and matches what the agent loop
-  // uses for its compaction threshold). `usage` above stays cumulative, for cost.
-  private last: { input: number; output: number } = { input: 0, output: 0 };
+  // Costs are cumulative; the gauge tracks only the current provider request.
+  private last: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 };
 
-  record(u: TokenUsage): void {
-    this.usage = {
-      input: this.usage.input + u.input,
-      output: this.usage.output + u.output,
-      cacheRead: this.usage.cacheRead + u.cacheRead,
-      cacheWrite: this.usage.cacheWrite + u.cacheWrite,
-      thinking: this.usage.thinking + u.thinking,
-    };
-    this.last = { input: u.input, output: u.output };
+  beginRequest(): void {
+    this.last = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 };
+  }
+
+  /** Record a complete request snapshot (legacy/public API). */
+  record(usage: TokenUsage): void {
+    this.beginRequest();
+    this.recordDelta(usage);
+  }
+
+  /** Providers normalize streamed usage to additive, disjoint token buckets. */
+  recordDelta(usage: TokenUsage): void {
+    for (const key of ["input", "output", "cacheRead", "cacheWrite", "thinking"] as const) {
+      const value = Number.isFinite(usage[key]) ? Math.max(0, usage[key]) : 0;
+      this.usage[key] += value;
+      this.last[key] += value;
+    }
     this.emit("usage", this.usage);
   }
 
   totalUsed(): number {
-    return this.usage.input + this.usage.output;
+    return this.usage.input + this.usage.cacheRead + this.usage.cacheWrite + this.usage.output;
   }
 
   utilization(): number {
@@ -92,7 +97,7 @@ export class ContextTracker extends EventEmitter {
 
   /** Tokens currently in the context window (latest turn's prompt + completion). */
   contextTokens(): number {
-    return this.last.input + this.last.output;
+    return this.last.input + this.last.cacheRead + this.last.cacheWrite + this.last.output;
   }
 
   /** How full the context window is now, clamped to [0, 1]. */
@@ -111,7 +116,7 @@ export class ContextTracker extends EventEmitter {
   }
 
   shouldCompact(): boolean {
-    return this.utilization() >= this.threshold;
+    return this.contextFill() >= this.threshold;
   }
 
   /**
@@ -143,6 +148,7 @@ export class ContextTracker extends EventEmitter {
       return { messages, removedCount: 0, summaryTokens: 0, beforeTokens, afterTokens: beforeTokens };
     }
     const summary = await summarize(toSummarize);
+    if (!summary.trim()) throw new Error("Empty conversation summary; no replacement summary was applied.");
     const summaryTokens = Math.ceil(summary.length / 4);
     // The summary must be a USER message, never a mid-conversation `system` one:
     // strict chat templates (qwen on NIM) reject "System message must be at the

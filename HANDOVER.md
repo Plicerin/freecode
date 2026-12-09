@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `eea35f0` plus the unreleased context-budget/model-capability changes · **Published package:** `0.1.16`
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `f4c0d89` plus the unreleased memory-cache, streaming-usage and compaction fixes · **Published package:** `0.1.16`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -16,7 +16,7 @@ bun test --timeout 30000
 bun run src/cli.tsx --provider mock
 ```
 
-The current Windows suite contains **1,065 passing tests and 9 skipped opt-in Docker integration tests across 148 files**. Coverage includes 27 context/model-capability regressions and the existing 35 verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
+The current Windows suite contains **1,108 passing tests and 9 skipped opt-in Docker integration tests across 149 files**. Coverage includes 43 additional memory-cache/streaming/compaction regressions, 27 context/model-capability regressions and the existing 35 verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
 
 The December maintenance update makes icon assertions use the active icon set. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 
@@ -52,6 +52,18 @@ The selected Ollama model is checked through `/api/show` and `/api/ps` before ag
 Honcho connectivity and storage/readback do not establish derived cross-session recall. A meaningful live memory test must wait for derivation (short exchanges may wait for token batching), restart the reader without its local cache and verify the recalled fact. Deriver/model failures can leave a healthy API with no derived memory; inspect its processing logs before claiming recall works.
 
 Context update validation on Windows, 2026-12-09: `bun test --timeout 30000` passed **1,065 tests**, skipped **9** live Docker tests (Docker unavailable locally), and failed **0**, across **148 files**. `bun run typecheck`, `npm run build`, and `node scripts/smoke-package.mjs` passed on Node 22.23.1. A live Ollama metadata check rejected a completion-only model before generation (zero generation requests). The built-in core measured about 646 estimated tokens; optional context and schemas add to the complete request. The Windows sandbox deadline fixture now waits for executable-handle release during cleanup while retaining its strict timeout assertions. No live coding-quality claim follows from these checks.
+
+## Memory cache, streaming usage and compaction — unreleased source
+
+Local fallback cache keys now hash the normalized backend endpoint (protocol/host/port/base path), workspace, human peer, project and API-key identity. Matching identities can reuse last-known-good recall across restarts; endpoint, peer, project, workspace and credential changes cannot reuse that entry. Legacy workspace/project-only entries fail closed and are removed on the next successful write. The cache is plaintext and has no new retention or encryption policy. Remote project assistant peers remain shared as before.
+
+`ContextTracker` separates request-local deltas from cumulative costs. Agent attempts emit request boundaries, so an output-only update no longer erases input and a new tool turn/retry resets the gauge. Cached read/write tokens count toward context; OpenAI and Gemini adapters split cached prompt tokens from uncached input. Thinking is included in output, not counted twice. Usage-free UI estimates use only the latest request's output; exact tokenizers and broader billing metadata remain open.
+
+Summary sizing includes the provider prefix before estimating space. Summary requests opt into strict finish-reason validation in Anthropic, OpenAI-compatible and Gemini adapters; EOF and an OpenAI DONE marker alone cannot establish successful completion. Empty, truncated, filtered, errored, disconnected, tool-requesting and cancelled summaries are rejected without replacing history. Automatic failures are visible. Separate hard trimming can still occur to fit a request and is reported. Bounded summary input keeps the beginning/end and can omit the middle, so this is not lossless compaction.
+
+Regressions in `memory-cache.test.ts` exercise actual temporary disk caches with fresh store instances and mocked backend failures; `streaming-compaction.test.ts` exercises split Anthropic SSE usage, consecutive tool turns, cached OpenAI/Gemini usage, prefixed budgeted summaries and incomplete provider streams. No live Honcho derivation or billable model request is part of these tests. Honcho API health still does not establish derivation; the observed deriver credit exhaustion needs a deployment/billing fix. Durable failed-write retries remain open.
+
+Validation on Windows, 2026-12-09: `bun test --timeout 30000` passed **1,108**, skipped **9** live Docker tests (Docker unavailable locally), and failed **0**, across **149 files** (1,117 tests total). `bun run typecheck` passed. `npm run build` and `node scripts/smoke-package.mjs` passed on Node 22.23.1, including startup, flags, mock execution and budget exit status. These fixes remain unreleased source changes.
 
 ## Security update
 

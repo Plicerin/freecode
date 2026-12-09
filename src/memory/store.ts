@@ -12,7 +12,7 @@
 
 import { createHash } from "node:crypto";
 import { HonchoClient, type HonchoMessage } from "./honcho";
-import { readMemoryCache, writeMemoryCache } from "./cache";
+import { memoryCacheScope, readMemoryCache, writeMemoryCache, type MemoryCache } from "./cache";
 import { debug } from "../utils/debug";
 import { redactSecrets } from "../utils/redact";
 
@@ -97,7 +97,7 @@ class HonchoMemoryStore implements MemoryStore {
   private readonly cfg: MemoryConfig;
   private readonly userPeer: string;      // per-project human peer (identity + this project's turns)
   private readonly assistantPeer: string; // per-project work peer (see assistantPeerFor)
-  private readonly cacheScope: string;     // disk-cache key: `workspace::project` (bare workspace only when unscoped — legacy/tests)
+  private readonly cacheScope: string; // versioned, opaque identity key
   private pending: HonchoMessage[] = [];
   private flushTimer: ReturnType<typeof setTimeout> | null = null;
   private bootstrapped: Promise<void> | null = null;
@@ -106,11 +106,11 @@ class HonchoMemoryStore implements MemoryStore {
   private lastCardLines = 0;
   private cachedFromDisk = false; // did the last recall fall back to the disk cache?
 
-  constructor(cfg: MemoryConfig) {
+  constructor(cfg: MemoryConfig, private readonly cache: MemoryCache) {
     this.cfg = cfg;
     this.userPeer = scopedPeer(cfg.peer, cfg.projectKey);
     this.assistantPeer = scopedPeer(ASSISTANT_PEER, cfg.projectKey);
-    this.cacheScope = cfg.projectKey ? `${cfg.workspace}::${cfg.projectKey}` : cfg.workspace;
+    this.cacheScope = memoryCacheScope({ ...cfg, baseUrl: cfg.baseUrl! });
     this.client = new HonchoClient({ baseUrl: cfg.baseUrl!, workspace: cfg.workspace, apiKey: cfg.apiKey });
   }
 
@@ -148,7 +148,7 @@ class HonchoMemoryStore implements MemoryStore {
         // Good recall — remember it so a later transient failure degrades to
         // "slightly stale" instead of "gone" (memory shouldn't vanish between
         // sessions just because Honcho was briefly slow at the wrong moment).
-        writeMemoryCache(this.cacheScope, block);
+        this.cache.write(this.cacheScope, block);
         this.lastRepChars = userRep.trim().length + assistantRep.trim().length;
         this.lastCardLines = card.length;
         this.cachedFromDisk = false;
@@ -156,7 +156,7 @@ class HonchoMemoryStore implements MemoryStore {
         return block;
       }
       // Empty this time — fall back to the last-known-good recall on disk.
-      const disk = readMemoryCache(this.cacheScope);
+      const disk = this.cache.read(this.cacheScope);
       this.cachedFromDisk = !!disk;
       this.lastRepChars = disk ? disk.length : 0;
       this.cachedContext = disk ?? "";
@@ -164,7 +164,7 @@ class HonchoMemoryStore implements MemoryStore {
     } catch (e) {
       debug.warn("memory recall failed", String(e));
       if (!this.cachedContext) {
-        const disk = readMemoryCache(this.cacheScope); // last-known-good, even on a hard failure
+        const disk = this.cache.read(this.cacheScope); // last-known-good, even on a hard failure
         if (disk) { this.cachedFromDisk = true; this.lastRepChars = disk.length; this.cachedContext = disk; }
       }
       return this.cachedContext;
@@ -246,9 +246,9 @@ class NullMemoryStore implements MemoryStore {
   }
 }
 
-export function createMemoryStore(cfg: MemoryConfig): MemoryStore {
+export function createMemoryStore(cfg: MemoryConfig, cache: MemoryCache = { read: readMemoryCache, write: writeMemoryCache }): MemoryStore {
   if (!cfg.enabled || !cfg.baseUrl) return new NullMemoryStore();
-  return new HonchoMemoryStore(cfg);
+  return new HonchoMemoryStore(cfg, cache);
 }
 
 function cap(s: string, n: number): string {

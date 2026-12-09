@@ -34,7 +34,7 @@ import { readFileSync as readFileForLearn, appendFileSync, existsSync } from "no
 import { APP_DIR, SETTINGS_PATH } from "../utils/paths";
 import { ContextTracker } from "../agent/context";
 import { priceFor, contextWindowFor } from "../agent/pricing";
-import { estimateTokens, estimateRequestTokens } from "../agent/token-estimate";
+import { estimateRequestTokens } from "../agent/token-estimate";
 import { contextBar, contextTone, formatTokens } from "../tui/context-bar";
 import { extractAttachments } from "../agent/attachments";
 import { summarizeConversation } from "../agent/summarize";
@@ -1120,7 +1120,8 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
     let streamedAny = false;
     let aborted = false;
     let toolCallsThisRun = 0; // real progress signal for /goal (did this cycle act?)
-    let sawUsage = false; // did the provider report token usage? if not, we estimate ctx
+    let sawUsage = false; // reset for each provider request, including retries
+    let requestOutputChars = 0;
     let degenerated: string | null = null; // set if the stream collapses into repetition
     let degenCheckedAt = 0; // throttle the (cheap but not free) repetition scan
     const t0 = Date.now();
@@ -1234,8 +1235,13 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             if (burstStartRef.current === null) burstStartRef.current = Date.now();
             burstCharsRef.current += e.text.length;
             genCharsRef.current += e.text.length;
+            requestOutputChars += e.text.length;
           }
-          if (e.type === "thinking_delta" && e.text) {
+          if (e.type === "request_start") {
+            trackerRef.current.beginRequest();
+            sawUsage = false;
+            requestOutputChars = 0;
+          } else if (e.type === "thinking_delta" && e.text) {
             // Reasoning channel (gpt-oss et al.) — stream into a dim 💭 bubble so
             // you can see the model actually working through the problem. Buffered;
             // flushStream creates/appends the bubble at ~30fps.
@@ -1280,8 +1286,8 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             );
             appendEvent(sessionRef.current, { kind: "tool_result", id: rid, output: r.output, ok: r.ok, durationMs: r.durationMs, ts: new Date().toISOString() });
           } else if (e.type === "usage" && e.usage) {
-            if (e.usage.input || e.usage.output) sawUsage = true;
-            trackerRef.current.record(e.usage);
+            if (e.usage.input || e.usage.output || e.usage.cacheRead || e.usage.cacheWrite) sawUsage = true;
+            trackerRef.current.recordDelta(e.usage);
             setCostUsd(trackerRef.current.costUsd());
             setCtxFill(trackerRef.current.contextFill());
             setCtxTokens(trackerRef.current.contextTokens());
@@ -1316,7 +1322,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       // report token usage, leaving the gauge at 0. Estimate it from the
       // conversation + system prompt so the bar always reflects reality.
       if (!sawUsage) {
-        const est = estimatedInput + estimateTokens(buffer);
+        const est = estimatedInput + Math.ceil(requestOutputChars / 4);
         setCtxTokens(est);
         setCtxFill(Math.min(1, est / Math.max(1, trackerRef.current.window())));
       }

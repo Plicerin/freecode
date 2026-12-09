@@ -69,6 +69,7 @@ interface ChatCompletionChunk {
     prompt_tokens?: number;
     completion_tokens?: number;
     cached_tokens?: number;
+    prompt_tokens_details?: { cached_tokens?: number };
   };
   // Some servers stream an error object AFTER a 200 header (rate limit hit,
   // backend OOM). Shape varies; we only read a message out of it.
@@ -257,6 +258,9 @@ export class OpenAICompatProvider implements Provider {
     const toolAcc = new Map<string, { id?: string; name?: string; args: string }>();
     const providerId = this.id;
     const providerName = this.opts.providerName;
+    const assertComplete = () => {
+      if (req.requireComplete && !["stop", "length", "tool_calls"].includes(finishReason ?? "")) throw new Error("Incomplete conversation summary: provider stream has no valid finish reason.");
+    };
     const endReason = (): "end_turn" | "max_tokens" | "tool_use" =>
       finishReason === "length" ? "max_tokens" : finishReason === "tool_calls" ? "tool_use" : "end_turn";
     // Flush accumulated tool calls — MUST run on BOTH stream-end paths: the
@@ -326,10 +330,12 @@ export class OpenAICompatProvider implements Provider {
       // looks "done" when it wasn't).
       if (choice?.finish_reason) finishReason = choice.finish_reason;
       if (chunk.usage) {
+        const input = Math.max(0, chunk.usage.prompt_tokens ?? 0);
+        const cached = Math.min(input, Math.max(0, chunk.usage.prompt_tokens_details?.cached_tokens ?? chunk.usage.cached_tokens ?? 0));
         yield { type: "usage", usage: {
-          input: chunk.usage.prompt_tokens ?? 0,
+          input: input - cached,
           output: chunk.usage.completion_tokens ?? 0,
-          cacheRead: chunk.usage.cached_tokens ?? 0,
+          cacheRead: cached,
           cacheWrite: 0,
           thinking: 0,
         } };
@@ -356,6 +362,7 @@ export class OpenAICompatProvider implements Provider {
         const data = trimmed.slice(5).trim();
         if (data === "[DONE]") {
           yield* flushToolCalls();
+          assertComplete();
           yield { type: "end", reason: endReason() };
           return;
         }
@@ -379,6 +386,7 @@ export class OpenAICompatProvider implements Provider {
       yield* processData(data);
     }
     yield* flushToolCalls();
+    assertComplete();
     yield { type: "end", reason: endReason() };
   }
 }

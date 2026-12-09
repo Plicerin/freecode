@@ -35,6 +35,8 @@ export interface ToolCall {
   arguments: Record<string, unknown>;
 }
 
+/** Input/cache buckets are disjoint. Output includes thinking; thinking is a subset.
+ * Streamed usage events are additive updates within one provider request. */
 export interface TokenUsage {
   input: number;
   output: number;
@@ -57,6 +59,8 @@ export interface ChatRequest {
   maxTokens?: number;
   temperature?: number;
   stream?: boolean;
+  /** Reject EOF or blocked responses without an explicit successful finish reason. Used for compaction. */
+  requireComplete?: boolean;
   enablePromptCache?: boolean;
   enableExtendedThinking?: boolean;
   signal?: AbortSignal;

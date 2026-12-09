@@ -226,6 +226,9 @@ export class AnthropicProvider implements Provider {
     let buffer = "";
     const toolCalls = new Map<number, { id?: string; name?: string; inputJson: string }>();
     let stopReason: string | undefined; // captured from message_delta, used at message_stop
+    const assertComplete = () => {
+      if (req.requireComplete && !["end_turn", "stop_sequence", "max_tokens", "tool_use"].includes(stopReason ?? "")) throw new Error("Incomplete conversation summary: provider stream has no valid finish reason.");
+    };
 
     try {
     while (true) {
@@ -251,6 +254,7 @@ export class AnthropicProvider implements Provider {
         } catch {
           continue;
         }
+        if (req.requireComplete && evt.type === "error") throw new Error("Incomplete conversation summary: provider returned a stream error.");
         if (evt.type === "content_block_start" && evt.content_block) {
           if (evt.content_block.type === "tool_use" && typeof evt.index === "number") {
             toolCalls.set(evt.index, {
@@ -303,7 +307,8 @@ export class AnthropicProvider implements Provider {
           };
           yield { type: "usage", usage };
         } else if (evt.type === "message_stop") {
-          yield { type: "end", reason: stopReason === "max_tokens" ? "max_tokens" : "end_turn" };
+          assertComplete();
+          yield { type: "end", reason: stopReason === "max_tokens" ? "max_tokens" : stopReason === "tool_use" ? "tool_use" : "end_turn" };
           return;
         }
       }
@@ -311,6 +316,7 @@ export class AnthropicProvider implements Provider {
     } finally {
       watchdog.clear();
     }
-    yield { type: "end", reason: stopReason === "max_tokens" ? "max_tokens" : "end_turn" };
+    assertComplete();
+    yield { type: "end", reason: stopReason === "max_tokens" ? "max_tokens" : stopReason === "tool_use" ? "tool_use" : "end_turn" };
   }
 }

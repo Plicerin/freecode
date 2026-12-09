@@ -38,7 +38,7 @@ export interface TurnLedger {
 }
 
 export interface AgentEvent {
-  type: "text_delta" | "tool_call" | "tool_result" | "thinking_delta" | "usage" | "done" | "error" | "approval_needed" | "compacted" | "verify" | "ledger" | "budget";
+  type: "request_start" | "text_delta" | "tool_call" | "tool_result" | "thinking_delta" | "usage" | "done" | "error" | "approval_needed" | "compacted" | "verify" | "ledger" | "budget";
   text?: string;
   call?: ToolCall;
   result?: { id: string; output: string; ok: boolean; durationMs: number };
@@ -324,6 +324,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         }
       } catch (err) {
         debug.warn("compaction failed; continuing without it", { err: String(err) });
+        opts.onEvent({ type: "compacted", text: `Automatic compaction failed: ${redactSecrets(String(err)).text}. No replacement summary was applied; history may need explicit trimming.` });
       }
     }
     const req: ChatRequest = {
@@ -358,6 +359,9 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         turnToolCalls = [];
         sawError = false;
         endReason = undefined;
+        let requestUsage: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 };
+        contextTokens = 0;
+        opts.onEvent({ type: "request_start" });
         // For providers whose servers may not emit structured tool calls (local
         // model servers, OpenRouter), parse text-form tool-call markup out of the
         // content stream into real tool_call events and strip the markup (incl. the
@@ -383,7 +387,8 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
             case "usage":
               if (e.usage) {
                 total = sumUsage(total, e.usage);
-                contextTokens = e.usage.input + e.usage.output;
+                requestUsage = sumUsage(requestUsage, e.usage);
+                contextTokens = requestUsage.input + requestUsage.cacheRead + requestUsage.cacheWrite + requestUsage.output;
                 opts.onEvent({ type: "usage", usage: e.usage });
               }
               break;

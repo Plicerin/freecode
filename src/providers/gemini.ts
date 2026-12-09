@@ -159,6 +159,8 @@ export class GeminiProvider implements Provider {
     let buffer = "";
     let totalInput = 0;
     let totalOutput = 0;
+    let cachedInput = 0;
+    let streamError = false;
     let finishReason: string | undefined; // "MAX_TOKENS" = truncated → the loop's auto-continue heal needs it
     try {
     while (true) {
@@ -180,6 +182,7 @@ export class GeminiProvider implements Provider {
         if (!data) continue;
         try {
           const obj = JSON.parse(data);
+          if (obj.error) streamError = true;
           const cand = obj.candidates?.[0];
           for (const part of (cand?.content?.parts ?? []) as GeminiPart[]) {
             if (part.text) {
@@ -194,6 +197,7 @@ export class GeminiProvider implements Provider {
           if (obj.usageMetadata) {
             totalInput = obj.usageMetadata.promptTokenCount ?? totalInput;
             totalOutput = obj.usageMetadata.candidatesTokenCount ?? totalOutput;
+            cachedInput = obj.usageMetadata.cachedContentTokenCount ?? cachedInput;
           }
         } catch {
           // skip malformed
@@ -203,8 +207,10 @@ export class GeminiProvider implements Provider {
     } finally {
       watchdog.clear();
     }
-    const usage: TokenUsage = { input: totalInput, output: totalOutput, cacheRead: 0, cacheWrite: 0, thinking: 0 };
+    const cached = Math.min(Math.max(0, totalInput), Math.max(0, cachedInput));
+    const usage: TokenUsage = { input: Math.max(0, totalInput) - cached, output: totalOutput, cacheRead: cached, cacheWrite: 0, thinking: 0 };
     yield { type: "usage", usage };
+    if (req.requireComplete && (streamError || !["STOP", "MAX_TOKENS"].includes(finishReason ?? ""))) throw new Error("Incomplete conversation summary: provider stream has no valid finish reason.");
     yield { type: "end", reason: finishReason === "MAX_TOKENS" ? "max_tokens" : "end_turn" };
   }
 }
