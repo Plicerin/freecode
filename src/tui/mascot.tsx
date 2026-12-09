@@ -1,14 +1,15 @@
 import React from "react";
 import { Box, Text } from "ink";
+import chalk from "chalk";
 import type { makeTheme } from "./theme";
 
 type Theme = ReturnType<typeof makeTheme>;
 
 // The freecode owl — verification-first identity made flesh: big watchful
 // eyes that check before they blink "done". Drawn in block shading so the
-// silhouette reads at any color depth. The solid `█` glyph appears ONLY in
-// the pupils, so we can light the eyes in bright azure while the body shades
-// from slate to deep blue-grey.
+// silhouette reads at any color depth. In this source drawing, the solid `█`
+// marks the pupils. Color terminals preserve both source rows per line using
+// half-blocks; the original shaded view remains available without color.
 export const OWL: string[] = [
   "░░▓▓░░░░░░▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓▓░░░░░░░░▓▓░░",
   "░░▓▓▓▓▓▓▓▓▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▒▓▓▓▓▓▓▓▓▓▓░░",
@@ -54,7 +55,7 @@ export const MASCOT_NAME = "Bubo";
 export const MASCOT_BIO =
   "Bubo — the freecode owl, named for the bronze owl Athena built to watch over Perseus. Built to watch the path ahead: he checks before he speaks, so a \"done\" is something he's seen, not something he's guessing.";
 
-// Per-glyph palette. `█` is eyes only → bright azure. The body shades from
+// Legacy shaded palette for terminals without color. The body shades from
 // brand azure outline (▓) through muted slate (▒) to a receding dim field (░).
 function glyphColor(ch: string, theme: Theme): { color?: string; bold?: boolean } {
   switch (ch) {
@@ -90,8 +91,7 @@ function colorRow(line: string, theme: Theme): React.ReactElement[] {
   return segs;
 }
 
-/** Half-size owl for the startup banner — every other row AND every other column,
- *  so it shrinks ~50% in BOTH dimensions and keeps its proportions (not squashed). */
+/** Legacy shaded fallback, retaining the original startup dimensions. */
 export function owlHalf(): string[] {
   return OWL
     .filter((_, i) => i % 2 === 0)
@@ -126,13 +126,61 @@ export function dartEyes(rows: string[], offset: number): string[] {
   return out;
 }
 
-export function Mascot({ theme, eyeOffset = 0 }: { theme: Theme; eyeOffset?: number }): React.ReactElement {
-  const rows = eyeOffset ? dartEyes(owlHalf(), eyeOffset) : owlHalf();
+/** Collapse duplicated horizontal source pixels, retaining EVERY source row. */
+export function owlPixels(eyeOffset = 0): string[] {
+  const pixels = OWL.map((row) => [...row].filter((_, x) => x % 2 === 0).join(""));
+  const offset = Number.isFinite(eyeOffset) ? Math.max(-2, Math.min(2, Math.trunc(eyeOffset))) : 0;
+  return offset ? dartEyes(pixels, offset) : pixels;
+}
+
+export interface OwlCell { glyph: string; color?: string; backgroundColor?: string }
+
+function pixelColor(glyph: string, row: number, theme: Theme): string | undefined {
+  switch (glyph) {
+    case "▓": return theme.isDark ? "#78acf0" : "#2d67a6";
+    case "▒": return theme.isDark ? (row >= 12 ? "#3c526d" : "#6985a8") : (row >= 12 ? "#9aa8ba" : "#6b84a3");
+    case "█": return theme.isDark ? "#d6eaff" : "#173c69";
+    default: return undefined; // background shading and eye sockets are transparent
+  }
+}
+
+/** Approved B rendering: pack both vertical pixels into the original 21×14 cells. */
+export function owlCells(theme: Theme, eyeOffset = 0): OwlCell[][] {
+  const pixels = owlPixels(eyeOffset);
+  const rows: OwlCell[][] = [];
+  for (let y = 0; y < pixels.length; y += 2) {
+    rows.push([...pixels[y]!].map((top, x) => {
+      const bottom = pixels[y + 1]?.[x] ?? "░";
+      const a = pixelColor(top, y / 2, theme), b = pixelColor(bottom, y / 2, theme);
+      if (!a && !b) return { glyph: " " };
+      if (!a) return { glyph: "▄", color: b };
+      if (!b) return { glyph: "▀", color: a };
+      return { glyph: a === b ? "█" : "▀", color: a, backgroundColor: b };
+    }));
+  }
+  return rows;
+}
+
+// Keep adjacent cells with identical styling in one Text node.
+function colorCells(cells: OwlCell[]): React.ReactElement[] {
+  const runs: React.ReactElement[] = [];
+  for (let start = 0; start < cells.length;) {
+    const cell = cells[start]!; let end = start + 1;
+    while (end < cells.length && cells[end]!.color === cell.color && cells[end]!.backgroundColor === cell.backgroundColor) end++;
+    runs.push(<Text key={start} color={cell.color} backgroundColor={cell.backgroundColor}>{cells.slice(start, end).map((item) => item.glyph).join("")}</Text>);
+    start = end;
+  }
+  return runs;
+}
+
+export function Mascot({ theme, eyeOffset = 0, color = chalk.level > 0 && process.env.NO_COLOR === undefined && process.env.FORCE_COLOR !== "0" }: { theme: Theme; eyeOffset?: number; color?: boolean }): React.ReactElement {
+  const rows = color ? owlCells(theme, eyeOffset) : undefined;
+  const legacy = rows ? undefined : (eyeOffset ? dartEyes(owlHalf(), eyeOffset) : owlHalf());
   return (
-    <Box flexDirection="column">
-      {rows.map((row, i) => (
-        <Text key={i}>{colorRow(row, theme)}</Text>
-      ))}
+    <Box flexDirection="column" width={21} flexShrink={0}>
+      {rows
+        ? rows.map((row, i) => <Text key={i}>{colorCells(row)}</Text>)
+        : legacy!.map((row, i) => <Text key={i}>{colorRow(row, theme)}</Text>)}
     </Box>
   );
 }

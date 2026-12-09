@@ -1,5 +1,8 @@
+import React from "react";
+import { renderToString } from "ink";
+import { makeTheme } from "../src/tui/theme";
 import { test, expect } from "bun:test";
-import { OWL, owlHalf, dartEyes, OWL_MICRO, MASCOT_NAME, MASCOT_BIO } from "../src/tui/mascot";
+import { OWL, owlHalf, dartEyes, owlPixels, owlCells, Mascot, OWL_MICRO, MASCOT_NAME, MASCOT_BIO } from "../src/tui/mascot";
 
 const countEyes = (rows: string[]) => rows.reduce((n, r) => n + [...r].filter((c) => c === "█").length, 0);
 
@@ -60,4 +63,49 @@ test("Bubo's identity is intact", () => {
   expect(OWL_MICRO).toBe("(◉‿◉)");
   expect(MASCOT_BIO).toContain("Bubo");
   expect(MASCOT_BIO).toContain("Athena"); // the Clash of the Titans provenance
+});
+
+
+test("B retains every original source row and its additional eye detail", () => {
+  const pixels = owlPixels();
+  expect(OWL.every((row) => [...row].every((glyph, x) => x % 2 === 0 || glyph === row[x - 1]))).toBe(true);
+  expect(pixels.length).toBe(OWL.length);
+  expect(new Set(pixels.map((row) => row.length))).toEqual(new Set([21]));
+  expect(countEyes(pixels)).toBeGreaterThan(countEyes(owlHalf()));
+  expect(pixels[1]).toBe(OWL[1]!.split("").filter((_, x) => x % 2 === 0).join(""));
+});
+
+test("B keeps the preview's colors, transparent background, and 21 by 14 footprint", () => {
+  const cells = owlCells(makeTheme("dark"));
+  expect(cells.length).toBe(14);
+  expect(new Set(cells.map((row) => row.length))).toEqual(new Set([21]));
+  expect(cells[0]![0]).toEqual({ glyph: " " });
+  expect(cells[0]![2]).toEqual({ glyph: "▄", color: "#78acf0" });
+  expect(cells.flat().some((cell) => cell.backgroundColor === "#6985a8")).toBe(true);
+  expect(cells[12]!.some((cell) => cell.color === "#3c526d")).toBe(true);
+});
+
+test("full-detail eye animation preserves the owl and both pupils in every frame", () => {
+  const base = owlPixels();
+  for (const offset of [-2, -1, 0, 1, 2, NaN, Infinity]) {
+    const frame = owlPixels(offset);
+    expect(countEyes(frame)).toBe(countEyes(base));
+    expect(frame.every((row, y) => row.length === base[y]!.length && [...row].every((glyph, x) => base[y]![x] === "█" || base[y]![x] === " " || glyph === base[y]![x]))).toBe(true);
+    expect(owlCells(makeTheme("dark"), offset).length).toBe(14);
+  }
+  expect(owlPixels(1)).not.toEqual(base);
+});
+
+test("actual Ink rendering keeps the footprint in both themes and the legacy monochrome view", () => {
+  const strip = (text: string) => text.replace(/\x1b\[[0-9;]*m/g, "");
+  for (const theme of [makeTheme("dark"), makeTheme("light")]) {
+    for (const color of [true, false]) {
+      const rendered = strip(renderToString(React.createElement(Mascot, { theme, color }), { columns: 21 }));
+      const rows = rendered.split("\n");
+      expect(rows.length).toBe(14);
+      expect(Math.max(...rows.map((row) => [...row].length))).toBeLessThanOrEqual(21);
+      if (color) expect(rendered).toMatch(/[▀▄]/);
+      else expect(rendered).toContain("▒");
+    }
+  }
 });
