@@ -94,7 +94,18 @@ export interface ModelInfo {
   chat?: boolean;
 }
 
+/** Metadata reported by the selected model's server. Missing fields are unknown. */
+export interface ModelCapabilities {
+  chat?: boolean;
+  tools?: boolean;
+  images?: boolean;
+  /** Actual loaded context; never an architecture's advertised maximum. */
+  contextWindow?: number;
+}
+
 export interface Provider {
+  /** Non-secret provider-required system identity, included in request budgets. */
+  readonly systemPrefix?: string;
   name: string;
   id: string;
   models(): Promise<string[]> | string[];
@@ -103,4 +114,5 @@ export interface Provider {
   modelCatalog?(): Promise<ModelInfo[]>;
   stream(req: ChatRequest): AsyncIterable<StreamEvent>;
   countTokens?(req: ChatRequest): Promise<number>;
+  modelCapabilities?(model: string, signal?: AbortSignal): Promise<ModelCapabilities>;
 }

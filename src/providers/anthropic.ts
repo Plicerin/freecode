@@ -2,6 +2,7 @@ import type { ChatMessage, ChatRequest, Provider, StreamEvent, TokenUsage, ToolD
 import { friendlyError, makeError } from "./friendly-errors";
 import { parseRetryAfterMs } from "./retry-after";
 import { zodToJsonSchema } from "./schema-util";
+import { providerSystemPrompt } from "./system-prefix";
 import { debug } from "../utils/debug";
 import { createStallTimeout, streamIdleMs } from "./stall-timeout";
 
@@ -27,7 +28,7 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, unknown> {
 
   const body: Record<string, unknown> = {
     model: req.model,
-    max_tokens: req.maxTokens ?? 8192,
+    max_tokens: req.maxTokens ?? (req.enableExtendedThinking ? 16000 : 8192),
     messages,
     stream: true,
   };
@@ -46,10 +47,10 @@ export function buildAnthropicBody(req: ChatRequest): Record<string, unknown> {
   }
 
   if (req.enableExtendedThinking) {
-    const budget = 8000;
-    body.thinking = { type: "enabled", budget_tokens: budget };
-    // max_tokens must exceed the thinking budget; give headroom for the answer.
-    body.max_tokens = Math.max(Number(body.max_tokens) || 0, budget + 8000);
+    // Never enlarge a caller's context/cost cap. Thinking has a 1,024-token
+    // minimum and shares the output allowance; retain space for the answer.
+    const budget = Math.min(8000, Number(body.max_tokens) - 1024);
+    if (budget >= 1024) body.thinking = { type: "enabled", budget_tokens: budget };
   }
 
   return body;
@@ -145,6 +146,8 @@ export class AnthropicProvider implements Provider {
     this.betaHeader = opts.betaHeader;
   }
 
+  get systemPrefix() { return this.oauthToken ? CLAUDE_CODE_SYSTEM : undefined; }
+
   /** Auth headers: Bearer + anthropic-beta in OAuth mode, else x-api-key. */
   private authHeaders(): Record<string, string> {
     if (this.oauthToken) {
@@ -181,9 +184,7 @@ export class AnthropicProvider implements Provider {
     const url = `${this.baseUrl}/v1/messages`;
     // OAuth (subscription) requires the Claude Code identity to lead the system
     // prompt, or the token is rejected. Prepend it once, in OAuth mode only.
-    const effectiveReq = this.oauthToken
-      ? { ...req, system: req.system && req.system.startsWith(CLAUDE_CODE_SYSTEM) ? req.system : `${CLAUDE_CODE_SYSTEM}\n\n${req.system ?? ""}`.trimEnd() }
-      : req;
+    const effectiveReq = { ...req, system: providerSystemPrompt(this, req.system) };
     const body = buildAnthropicBody(effectiveReq);
     debug.log("anthropic request", { url, model: req.model });
     // Idle watchdog — abort if the stream goes silent (see stall-timeout.ts).

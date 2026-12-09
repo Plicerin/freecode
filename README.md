@@ -436,6 +436,20 @@ JSONL append-only, one line per event:
 
 `/resume` (no id) lists recent sessions; `/resume <id>` reconnects. Messages, tool calls, tool results, thinking, and system notes are all captured.
 
+## Context budgets and local models (unreleased source)
+
+These changes are in the current checkout and are not in the published npm 0.1.16 artifact. Run `npm run build` before launching the checkout's `dist/cli.js`.
+
+Startup uses a compact core of safety, tool-use, editing and verification rules. Tool descriptions and argument schemas are supplied through the provider tool definitions instead of repeated in prose. Generated project context, environment details and skill indexes share an allowance of up to 20% of the context window, capped at 4,096 estimated tokens. The required core, explicit custom instructions, plan/subagent restrictions and Docker boundary instructions are preserved even when they exceed that allowance. The full-request guard then decides whether the request fits.
+
+Recalled memory gets up to 15% of the window, capped at 1,500 estimated tokens and reduced further by available space. Shortening or omitting optional context is reported. Tool schemas are never silently truncated or removed to force a request to fit.
+
+Request estimates include system text and included memory, complete converted Zod or raw MCP tool schemas and descriptions, conversation text, tool-call arguments/IDs/results, message framing and image allowances. Output is capped by the remaining estimated context and `FREECODE_MAX_OUTPUT_TOKENS`; compaction requests are bounded too. Anthropic's required OAuth identity prefix is included before context/cost estimation. Extended thinking stays inside an explicit output cap; its budget is reduced or omitted when the allowance cannot fit the minimum thinking budget plus answer headroom ([Anthropic budget rules](https://platform.claude.com/docs/en/build-with-claude/extended-thinking)). USD reservations use the same component estimator. This remains a character-based estimate with fixed image allowances, not an exact tokenizer, invoice guarantee or guarantee against provider template overhead.
+
+Overflow messages separate startup/tool overhead, oversized user input and accumulated history, with a component breakdown and reserved reply allowance. `/new` cannot fix startup overhead that exceeds the loaded window; increase that window or select another model. Freecode does not change Ollama settings automatically.
+
+For the selected Ollama model, `/api/show` supplies text-generation, tool and vision capabilities, while `/api/ps` supplies the actual loaded context. Known unsupported capabilities stop the agent request before generation. Missing, malformed or unavailable metadata stays unknown; context falls back to existing estimates until a server limit is learned. An architectural maximum is never treated as the loaded Ollama context. These checks apply to the shared REPL/headless/background/subagent loop and survive rate/budget wrappers. Advertised support does not establish coding quality; a live edit/build evaluation is still required.
+
 ## Errors
 
 Provider errors are mapped to friendly messages:

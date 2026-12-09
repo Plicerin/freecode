@@ -4,6 +4,7 @@ import { parseRetryAfterMs } from "./retry-after";
 import { zodToJsonSchema } from "./schema-util";
 import { debug } from "../utils/debug";
 import { getEnv } from "../utils/env";
+import { detectOllamaCapabilities } from "./local-context";
 import { createStallTimeout, streamIdleMs, streamFirstByteMs } from "./stall-timeout";
 
 // Open reasoning models (gpt-oss, deepseek-r1, qwq, "reasoner"s) accept a
@@ -102,6 +103,11 @@ export class OpenAICompatProvider implements Provider {
     return json.data ?? [];
   }
 
+  async modelCapabilities(model: string, signal?: AbortSignal) {
+    const metadata = this.id === "ollama" ? await detectOllamaCapabilities(this.baseUrl, model, signal) : {};
+    return this.opts.supportsTools === false ? { ...metadata, tools: false } : metadata;
+  }
+
   async models(): Promise<string[]> {
     const fallback = this.opts.defaultModel ? [this.opts.defaultModel] : [];
     try {
@@ -147,6 +153,10 @@ export class OpenAICompatProvider implements Provider {
   }
 
   async *stream(req: ChatRequest): AsyncIterable<StreamEvent> {
+    if (req.tools?.length && this.opts.supportsTools === false) {
+      yield { type: "error", error: makeError(this.id, `${req.model} cannot use tools with this provider configuration. Choose a tool-capable model/provider with /model or /provider.`, "unsupported_tools") };
+      return;
+    }
     const url = `${this.baseUrl}/chat/completions`;
     const auth = this.opts.authHeader ?? "bearer";
     const headers: Record<string, string> = { "content-type": "application/json" };

@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `921cf29` plus the v0.1.16 release metadata and documentation update · **Published package:** `0.1.16`
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `eea35f0` plus the unreleased context-budget/model-capability changes · **Published package:** `0.1.16`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -16,7 +16,7 @@ bun test --timeout 30000
 bun run src/cli.tsx --provider mock
 ```
 
-The automated suite contains **1,034 locally passing tests and 9 opt-in Docker integration tests across 147 files**, including 35 new verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
+The current Windows suite contains **1,065 passing tests and 9 skipped opt-in Docker integration tests across 148 files**. Coverage includes 27 context/model-capability regressions and the existing 35 verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
 
 The December maintenance update makes icon assertions use the active icon set. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 
@@ -38,6 +38,20 @@ Docker sandbox validation on Windows, 2026-12-09: **1,034 passed, 9 skipped, 0 f
 Version 0.1.16 was published from release commit `350a6a1` (tag `v0.1.16`). [Release CI](https://github.com/Plicerin/freecode/actions/runs/48364406539) passed the suite/typecheck/audit, all nine live Docker containment tests plus cleanup, and clean package checks on Node 20 and 22. The npm artifact SHA-1 is `55b1051c70a3d3e5bf0396fcd1151d65e4343d68`. A fresh install from the published npm registry passed startup/mock/budget smoke checks on Node 22.23.1 and production audit reported zero vulnerabilities. The website now advertises 0.1.16 and the opt-in Docker boundary.
 
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
+
+## Context budgets and model support (unreleased)
+
+The current source replaces the long startup instructions and duplicated tool descriptions with a compact required core. Optional environment/project/skill context is budgeted and reports shortening; recalled memory has a separate bounded share. Required custom/mode/sandbox instructions and complete tool schemas remain intact. Oversized infrastructure gets an actionable startup-overhead error instead of blaming a greeting or suggesting `/new` will fix it.
+
+`estimateRequestTokens` accounts for the full converted Zod or raw MCP schemas, descriptions, system and included memory, message/call/result metadata and image allowances. Agent trimming, retry fitting, UI fallback estimates and USD reservations use this accounting. Reply caps are reduced to the remaining estimated context, including after a server reports a smaller window on the first turn. Provider-required OAuth identity text is included once before context and USD estimation, and Anthropic thinking cannot enlarge an explicit output cap. Automatic and manual compaction requests are bounded to the model window. Estimates remain heuristic; provider tokenizers, chat templates and image costs differ.
+
+The selected Ollama model is checked through `/api/show` and `/api/ps` before agent generation. Known text/tool/vision incompatibility is explicit; unknown metadata is not guessed from names. Loaded context overrides an optimistic configured window. Metadata requests reject redirects, have a two-second deadline and honor task cancellation; capability forwarding survives both rate limiting and shared execution budgets. Other providers retain server-error handling, including actionable unsupported-tool errors. More provider-specific metadata support and cold-model context discovery remain open.
+
+`request-context.test.ts` adds regressions for compact core safety, optional context limits, large MCP and Zod schemas, greeting/input/history overflow diagnoses, reply caps, first-turn context recovery, summary fitting, wrapper forwarding, metadata failures/cancellation and unsupported tool/vision models. Existing prompt safety and cancellation tests remain enforced. These source changes require rebuilding local bundles and a future npm release before global installs receive them.
+
+Honcho connectivity and storage/readback do not establish derived cross-session recall. A meaningful live memory test must wait for derivation (short exchanges may wait for token batching), restart the reader without its local cache and verify the recalled fact. Deriver/model failures can leave a healthy API with no derived memory; inspect its processing logs before claiming recall works.
+
+Context update validation on Windows, 2026-12-09: `bun test --timeout 30000` passed **1,065 tests**, skipped **9** live Docker tests (Docker unavailable locally), and failed **0**, across **148 files**. `bun run typecheck`, `npm run build`, and `node scripts/smoke-package.mjs` passed on Node 22.23.1. A live Ollama metadata check rejected a completion-only model before generation (zero generation requests). The built-in core measured about 646 estimated tokens; optional context and schemas add to the complete request. The Windows sandbox deadline fixture now waits for executable-handle release during cleanup while retaining its strict timeout assertions. No live coding-quality claim follows from these checks.
 
 ## Security update
 

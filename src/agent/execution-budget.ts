@@ -1,6 +1,7 @@
 import type { ChatRequest, Provider, StreamEvent, TokenUsage } from "../providers/types";
 import { priceFor, estimateCost } from "./pricing";
-import { estimateMessagesTokens } from "./token-estimate";
+import { estimateRequestTokens } from "./token-estimate";
+import { providerSystemPrompt } from "../providers/system-prefix";
 import { abortable, combineSignals } from "../utils/abort";
 
 export interface ExecutionBudgetLimits {
@@ -61,7 +62,7 @@ export class ExecutionBudget {
     this.check();
     if (this.limits.maxProviderRequests && this.requests >= this.limits.maxProviderRequests) { this.stop("provider requests"); this.check(); }
     const price = priceFor(request.model, provider);
-    const inputTokens = estimateMessagesTokens(request.messages, request.system ?? "") + (request.tools?.reduce((sum, tool) => sum + Math.ceil((tool.name.length + tool.description.length + JSON.stringify(tool.parameters ?? {}).length) / 3) + 100, 0) ?? 0);
+    const inputTokens = estimateRequestTokens(request).total;
     const inputCost = inputTokens * price.input / 1e6;
     const requestedMaxTokens = request.maxTokens ?? 16384;
     let maxTokens = requestedMaxTokens;
@@ -103,8 +104,10 @@ class BudgetedProvider implements Provider {
   readonly name: string;
   readonly id: string;
   constructor(private readonly inner: Provider, readonly budget: ExecutionBudget) { this.name = inner.name; this.id = inner.id; }
+  get systemPrefix() { return this.inner.systemPrefix; }
   models() { return this.inner.models(); }
   modelCatalog() { return this.inner.modelCatalog ? this.inner.modelCatalog() : Promise.resolve([]); }
+  modelCapabilities(model: string, signal?: AbortSignal) { return this.inner.modelCapabilities?.(model, signal) ?? Promise.resolve({}); }
   countTokens(request: ChatRequest) { return this.inner.countTokens ? this.inner.countTokens(request) : Promise.resolve(0); }
   async *stream(request: ChatRequest): AsyncIterable<StreamEvent> {
     const combined = combineSignals(request.signal, this.budget.signal);
@@ -114,7 +117,7 @@ class BudgetedProvider implements Provider {
     let iterator: AsyncIterator<StreamEvent> | undefined;
     try {
       combined.signal.throwIfAborted();
-      reservation = this.budget.reserveRequest({ ...request, signal: combined.signal }, this.id);
+      reservation = this.budget.reserveRequest({ ...request, system: providerSystemPrompt(this, request.system), signal: combined.signal }, this.id);
       iterator = this.inner.stream(reservation.request)[Symbol.asyncIterator]();
       for (;;) {
         this.budget.check();

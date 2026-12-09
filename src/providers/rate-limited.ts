@@ -15,8 +15,14 @@ export class RateLimitedProvider implements Provider {
     this.id = inner.id;
   }
 
+  get systemPrefix() { return this.inner.systemPrefix; }
+
   models(): Promise<string[]> | string[] {
     return this.inner.models();
+  }
+
+  modelCapabilities(model: string, signal?: AbortSignal) {
+    return this.inner.modelCapabilities?.(model, signal) ?? Promise.resolve({});
   }
 
   countTokens(req: ChatRequest): Promise<number> {

@@ -26,8 +26,8 @@ describe("estimateMessagesTokens", () => {
     const withTool: ChatMessage[] = [
       { role: "assistant", content: "", toolCalls: [{ id: "1", name: "FileRead", arguments: { path: "x" } }] },
     ];
-    // overhead 4 + name "FileRead"(8→2) + JSON {"path":"x"}(12→3) = 9
-    expect(estimateMessagesTokens(withTool)).toBe(9);
+    // Message framing + tool-call framing/id + function name + full arguments.
+    expect(estimateMessagesTokens(withTool)).toBe(18);
 
     const withImage: ChatMessage[] = [
       { role: "user", content: "", images: [{ data: "zzz", mediaType: "image/png" }] },

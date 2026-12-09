@@ -1,3 +1,6 @@
+import type { ModelCapabilities } from "./types";
+import { abortable, createDeadline } from "../utils/abort";
+
 // freecode guesses a model's context window from its name (e.g. 128k), but a
 // LOCAL server loads a model with a fixed KV-cache (`n_ctx`) chosen at load time
 // that can be far smaller — gemma-3-4b at 4096 while its max is 131072. That
@@ -136,7 +139,7 @@ export function parseOllamaLoadedContext(jsonText: string, modelId: string): num
     const json = JSON.parse(jsonText) as { models?: OllamaPsModel[] };
     const m = (json.models ?? []).find((x) => x.name === modelId || x.model === modelId);
     const n = m?.context_length;
-    return typeof n === "number" && n > 0 ? n : null;
+    return typeof n === "number" && Number.isFinite(n) && n > 0 ? n : null;
   } catch {
     return null;
   }
@@ -168,4 +171,31 @@ export async function detectLocalContextWindow(provider: string, baseUrl: string
   } catch {
     return null;
   }
+}
+
+/** An explicit capabilities array is authoritative; absent/malformed metadata is
+ * unknown. Never infer tool support from a model name or architectural maximum. */
+export function parseOllamaCapabilities(value: unknown): ModelCapabilities {
+  const capabilities = (value as { capabilities?: unknown } | null)?.capabilities;
+  if (!Array.isArray(capabilities) || !capabilities.every((item) => typeof item === "string")) return {};
+  return { chat: capabilities.includes("completion"), tools: capabilities.includes("tools"), images: capabilities.includes("vision") };
+}
+
+export async function detectOllamaCapabilities(baseUrl: string, model: string, signal?: AbortSignal): Promise<ModelCapabilities> {
+  const root = baseUrl.replace(/\/v1\/?$/, "").replace(/\/+$/, "");
+  const deadline = createDeadline(signal, 2000);
+  const read = async (path: string, init?: RequestInit): Promise<unknown> => {
+    try {
+      const response = await abortable(fetch(root + path, { ...init, signal: deadline.signal, redirect: "error", cache: "no-store" }), deadline.signal);
+      return response.ok ? await abortable(response.json(), deadline.signal) : undefined;
+    } catch { signal?.throwIfAborted(); return undefined; }
+  };
+  try {
+    const [show, ps] = await Promise.all([
+      read("/api/show", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ model }) }),
+      read("/api/ps"),
+    ]);
+    const context = parseOllamaLoadedContext(JSON.stringify(ps) ?? "", model);
+    return { ...parseOllamaCapabilities(show), ...(context ? { contextWindow: context } : {}) };
+  } finally { deadline.clear(); }
 }

@@ -53,6 +53,9 @@ export function friendlyError(err: unknown, provider: string, model?: string): E
     // endpoint/server is the real problem. Surface the raw error and BOTH causes.
     return new Error(`${provider} returned 404 for ${model ? `model "${model}"` : "the request"} — the model may be unavailable, OR the endpoint/baseUrl is wrong or the server is down. Check the endpoint/server, then try /model. (${err.message})`);
   }
+  if (msg.includes("does not support tools") || msg.includes("tools are not supported") || msg.includes("tool calling is not supported") || msg.includes("does not support function calling")) {
+    return makeError(provider, `${model ?? "The selected model"} does not support tool calling on ${provider}. Choose a tool-capable model with /model; increasing context or using /new will not add tool support.`, "unsupported_tools");
+  }
   if (status === 429 || code === "rate_limit_exceeded" || msg.includes("rate limit") || code === "RESOURCE_EXHAUSTED") {
     const ra = (err as { retryAfterMs?: number }).retryAfterMs;
     const when = typeof ra === "number" ? ` — waiting ${Math.max(1, Math.ceil(ra / 1000))}s (provider Retry-After)` : " — retrying with backoff";

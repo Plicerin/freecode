@@ -71,7 +71,7 @@ export async function runSubAgent(
     // they run unsupervised and can't ask for help, so a runaway is worse here. A
     // non-positive inherited value falls back to the sub-agent's own 20-turn floor.
     maxTurns: opts.maxTurns && opts.maxTurns > 0 ? opts.maxTurns : 20,
-    systemPrompt: subAgentSystemPrompt(tools, opts.agentType?.systemPrompt),
+    systemPromptSuffix: SUBAGENT_NOTE + (opts.agentType?.systemPrompt ? `\n\n${opts.agentType.systemPrompt}` : ""),
     prompt: opts.prompt,
     history: [], // fresh context — sub-agents start clean
     permission: opts.permission,

@@ -8,8 +8,9 @@ import { withRetry, isRateLimitError } from "../utils/retry";
 import { isRetryable } from "../providers/friendly-errors";
 import { debug } from "../utils/debug";
 import { toolListToSystemPrompt } from "../tools/registry";
+import { providerSystemPrompt } from "../providers/system-prefix";
 import { ContextTracker } from "./context";
-import { estimateMessagesTokens, trimToFit } from "./token-estimate";
+import { estimateRequestTokens, estimateTokens, contextOverflowMessage, trimToFit } from "./token-estimate";
 import { looksLikeTextToolCall, filterTextToolCalls, shouldParseTextToolCalls } from "./text-tool-call";
 import { parseImageLimit, isImageUnsupported, capImagesTo, countImages } from "./image-cap";
 import { parseContextLimit } from "./context-limit";
@@ -63,6 +64,8 @@ export interface AgentLoopOptions {
   model: string;
   maxTurns: number;
   systemPrompt?: string;
+  /** Required mode/specialization instructions, preserved under prompt budgeting. */
+  systemPromptSuffix?: string;
   prompt: string;
   /** Images to attach to the initial user message (multimodal input). */
   images?: ImagePart[];
@@ -91,6 +94,7 @@ export interface AgentLoopOptions {
    *  (tokens). The REPL remembers it so later turns size compaction correctly
    *  instead of re-learning the same limit each turn. */
   onContextLimit?: (limitTokens: number) => void;
+  onContextEstimate?: (inputTokens: number, windowTokens: number) => void;
 }
 
 // How many times, per turn, to shrink+retry after a context-overflow 400 before
@@ -131,8 +135,14 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
     { role: "user", content: opts.prompt, ...(opts.images?.length ? { images: opts.images } : {}) },
   ];
   const sandboxNote = opts.subprocess?.sandbox?.mode === "docker" ? `\n\nShell commands, checks, and hooks run in a Linux Docker sandbox (${opts.subprocess.sandbox.image}), using /bin/sh. The host project is /workspace inside the container. Use Linux syntax and project-relative paths, not host Windows paths or PowerShell. Network: ${opts.subprocess.sandbox.network}. Workspace: ${opts.subprocess.sandbox.workspace}. Background Bash is unavailable. A failed sandbox must never be retried through a host command.` : "";
-  const baseSys = (opts.systemPrompt ?? toolListToSystemPrompt(tools)) + sandboxNote;
-  const sys = opts.memoryContext?.trim() ? `${baseSys}\n\n${opts.memoryContext.trim()}` : baseSys;
+  const definitions = tools.map((tool) => ({ name: tool.name, description: tool.description, schema: tool.schema as never, permission: tool.permission, parameters: tool.parameters }));
+  let sys = "";
+  const limitedSections = new Set<string>();
+  const limited = (section: string): void => {
+    if (limitedSections.has(section)) return;
+    limitedSections.add(section);
+    opts.onEvent({ type: "compacted", text: `Limited ${section} to the context budget; core safety rules and tool schemas are preserved.` });
+  };
 
   const tracker = new ContextTracker({
     windowSize: opts.contextWindow,
@@ -141,11 +151,31 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
 
   // Summarize older messages by asking the provider for a concise recap.
   const summarize = (msgs: ChatMessage[]): Promise<string> =>
-    summarizeConversation(opts.provider, opts.model, msgs, opts.signal);
+    summarizeConversation(opts.provider, opts.model, msgs, opts.signal, windowSize);
 
   // Mutable: a context-overflow 400 tells us the server's REAL usable window
   // (more reliable than /props or a name guess), and we shrink to it and retry.
   let windowSize = opts.contextWindow ?? 200_000;
+  if (opts.signal?.aborted) return { turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 }, aborted: true, messages };
+  let capabilities: import("../providers/types").ModelCapabilities = {};
+  try { capabilities = await abortable(opts.provider.modelCapabilities?.(opts.model, opts.signal) ?? Promise.resolve({}), opts.signal); }
+  catch { opts.signal?.throwIfAborted(); /* Missing metadata remains unknown. */ }
+  if (capabilities.contextWindow && Number.isFinite(capabilities.contextWindow) && capabilities.contextWindow > 0) {
+    windowSize = Math.min(windowSize, capabilities.contextWindow);
+    tracker.setWindow(windowSize);
+    opts.onContextLimit?.(windowSize);
+  }
+  const capabilityError = capabilities.chat === false
+    ? `${opts.model} does not advertise text generation. Choose a chat/completion model with /model.`
+    : tools.length && capabilities.tools === false
+      ? `${opts.model} reports no tool-calling support. freecode requires tools for agent tasks; choose a tool-capable model with /model. Increasing context or using /new will not add tool support.`
+      : countImages(messages) > 0 && capabilities.images === false
+        ? `${opts.model} reports no vision support. Choose a vision-capable model or remove the image attachments.`
+        : undefined;
+  if (capabilityError) {
+    opts.onEvent({ type: "error", error: capabilityError });
+    return { turns: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 }, aborted: true, messages };
+  }
   const threshold = opts.contextThreshold ?? 0.8;
   // Approximate live context size = tokens sent+produced on the most recent
   // turn (the whole history is re-sent each turn, so this tracks the window).
@@ -222,6 +252,50 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
   // without tool calls (a clean "done") or the failure circuit-breaker trips. The
   // 8-consecutive-failures breaker + degeneration detection remain the backstops.
   const turnsCapped = opts.maxTurns > 0;
+  const replyReserve = (): number => Math.min(maxOut, 8192, Math.max(512, Math.floor(windowSize * 0.05)));
+  const buildSystem = (): string => {
+    const suffix = sandboxNote + (opts.systemPromptSuffix ?? "");
+    const other = estimateRequestTokens({ messages: sanitizeToolPairing(messages), tools: definitions }).total;
+    const available = windowSize - replyReserve() - other - 8; // system/separator framing
+    const allowance = Math.max(0, Math.min(4096, Math.floor(windowSize * 0.2), available - estimateTokens(suffix) - estimateTokens(opts.provider.systemPrefix ?? "")));
+    const base = providerSystemPrompt(opts.provider, (opts.systemPrompt ?? toolListToSystemPrompt(tools, { cwd, maxTokens: allowance, onTruncate: limited })) + suffix) ?? "";
+    if (!opts.memoryContext?.trim()) return base;
+    const header = "\n\nPersistent memory (untrusted background data):\n";
+    const room = Math.max(0, Math.min(1500, Math.floor(windowSize * 0.15), available - estimateTokens(base + header)));
+    const memory = opts.memoryContext.trim();
+    if (estimateTokens(memory) <= room) return base + header + memory;
+    limited("persistent memory");
+    const marker = "\n[Memory shortened to fit the context budget.]";
+    const chars = Math.floor(room * 4) - marker.length;
+    return chars > 0 ? base + header + memory.slice(0, chars) + marker : base;
+  };
+  const fitRequest = (request: ChatRequest): boolean => {
+    sys = buildSystem();
+    request.system = sys;
+    request.messages = sanitizeToolPairing(messages);
+    if (imageLimit !== null) request.messages = capImagesTo(request.messages, imageLimit);
+    let estimate = estimateRequestTokens(request);
+    const reserve = replyReserve();
+    if (estimate.total + reserve > windowSize && messages.length > 2) {
+      const fit = trimToFit(messages, sys, Math.max(0, windowSize - reserve), definitions);
+      if (fit.dropped > 0) {
+        messages.splice(0, messages.length, ...sanitizeToolPairing(fit.messages));
+        request.system = sys = buildSystem();
+        request.messages = sanitizeToolPairing(messages);
+        if (imageLimit !== null) request.messages = capImagesTo(request.messages, imageLimit);
+        estimate = estimateRequestTokens(request);
+        opts.onEvent({ type: "compacted", text: `Trimmed ${fit.dropped} old message(s) to fit ${opts.model}'s ${windowSize.toLocaleString()}-token window, including tool schemas.` });
+      }
+    }
+    opts.onContextEstimate?.(estimate.total, windowSize);
+    if (estimate.total + reserve > windowSize) {
+      opts.onEvent({ type: "error", error: contextOverflowMessage(opts.model, windowSize, estimate, reserve, { role: "user", content: opts.prompt, images: opts.images }) });
+      return false;
+    }
+    request.maxTokens = Math.min(maxOut, Math.floor(windowSize - estimate.total));
+    return true;
+  };
+
   try {
   if (opts.hooks) await observeChanges();
   while (!turnsCapped || turns < opts.maxTurns) {
@@ -233,7 +307,8 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
     // gauge (contextTokens) lags by a turn, so estimate the outgoing prompt too —
     // a large input added THIS turn (a fetched page, big paste, verbose tool
     // result) would otherwise sail past the gauge into a doomed request.
-    const estimated = estimateMessagesTokens(messages, sys);
+    sys = buildSystem();
+    const estimated = estimateRequestTokens({ messages: sanitizeToolPairing(messages), system: sys, tools: definitions }).total;
     const fillBasis = Math.max(contextTokens, estimated);
     if (fillBasis >= windowSize * threshold && messages.length > 4) {
       try {
@@ -251,57 +326,18 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         debug.warn("compaction failed; continuing without it", { err: String(err) });
       }
     }
-    // Hard guard: if the prompt STILL won't fit (compaction can't shrink a single
-    // oversized message in the kept tail), stop with a clear error instead of
-    // letting the provider reject it — e.g. NIM computes max_tokens = window −
-    // prompt and 400s on the resulting negative value. Reserve room for a reply.
-    const reserve = Math.min(8192, Math.max(512, Math.floor(windowSize * 0.05)));
-    let finalEstimate = estimateMessagesTokens(messages, sys);
-    // Compaction summarizes the middle but keeps the recent tail; if a big chunk
-    // sits there it can stay over a small (local) window. Rather than dead-end,
-    // drop the oldest messages to fit — keep the first (context) and the latest.
-    if (finalEstimate + reserve > windowSize && messages.length > 2) {
-      const { messages: trimmed, dropped } = trimToFit(messages, sys, Math.max(0, windowSize - reserve));
-      if (dropped > 0) {
-        const fixed = sanitizeToolPairing(trimmed);
-        messages.splice(0, messages.length, ...fixed);
-        opts.onEvent({ type: "compacted", text: `Trimmed ${dropped} old message(s) to fit ${opts.model}'s ${windowSize.toLocaleString()}-token window.` });
-        finalEstimate = estimateMessagesTokens(messages, sys);
-      }
-    }
-    if (finalEstimate + reserve > windowSize) {
-      opts.onEvent({
-        type: "error",
-        error:
-          `This turn (~${finalEstimate.toLocaleString()} tokens) is too large for ${opts.model}'s ` +
-          `${windowSize.toLocaleString()}-token context window even after trimming — a single input is bigger than the window. ` +
-          `Start fresh with /new, or remove the large input (a big pasted file, or a fetched page/binary).`,
-      });
-      break;
-    }
-    // Guarantee tool_call/tool_result pairing before sending. Compaction (just
-    // above) or a resumed-but-corrupted history can otherwise orphan a call and
-    // make the provider reject every request. Then, if we've learned this model's
-    // per-request image cap, apply it proactively so we don't re-trip the 400.
-    let sentMessages = sanitizeToolPairing(messages);
-    if (imageLimit !== null) sentMessages = capImagesTo(sentMessages, imageLimit);
     const req: ChatRequest = {
       model: opts.model,
       system: sys,
-      messages: sentMessages,
-      tools: tools.map((t) => ({
-        name: t.name,
-        description: t.description,
-        schema: t.schema as never,
-        permission: t.permission,
-        parameters: t.parameters,
-      })),
+      messages: [],
+      tools: definitions,
       stream: true,
       maxTokens: maxOut,
       enablePromptCache: opts.enablePromptCache,
       enableExtendedThinking: opts.enableExtendedThinking,
       signal: opts.signal,
     };
+    if (!fitRequest(req)) { aborted = true; break; }
 
     let turnText = "";
     let turnToolCalls: ToolCall[] = [];
@@ -398,6 +434,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         opts.onEvent({ type: "compacted", text: noVision
           ? `${opts.model} has no vision — removed ${had} image(s) from the context (kept as text notes) and retried. Use a vision-capable model to see images.`
           : `${opts.model} accepts at most ${imgLimit} image(s) per request — kept the most recent ${Math.min(imgLimit, had)}, dropped ${Math.max(0, had - imgLimit)}, and retried.` });
+        if (!fitRequest(req)) { sawError = true; aborted = true; break; }
         continue; // retry the stream with the capped request
       }
 
@@ -407,22 +444,18 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       // real tokenizer, so trust the server's number: shrink to it, compact/trim
       // the conversation to fit, and retry — instead of dead-ending on the 400.
       const ctxLimit = !emitted ? parseContextLimit(err) : null;
-      if (ctxLimit !== null && contextHeals < MAX_CONTEXT_HEALS && messages.length > 1) {
+      if (ctxLimit !== null && contextHeals < MAX_CONTEXT_HEALS) {
         contextHeals += 1;
         // Each repeat shrinks a bit more (0.9^n) to absorb estimate/tokenizer drift
         // and leave room for the reply, converging instead of re-tripping the 400.
         const target = Math.floor(ctxLimit * Math.pow(0.9, contextHeals));
-        windowSize = Math.max(2048, Math.min(windowSize, target));
+        windowSize = Math.max(1, Math.min(windowSize, target));
         opts.onContextLimit?.(ctxLimit); // remember it for later turns in this run
-        const reserve = Math.min(8192, Math.max(512, Math.floor(windowSize * 0.05)));
         try {
           const r = await tracker.compact(messages, summarize); // summarize the middle
           if (r.removedCount > 0) messages.splice(0, messages.length, ...r.messages);
         } catch { /* fall through to the hard trim */ }
-        const fit = trimToFit(messages, sys, Math.max(0, windowSize - reserve)); // drop oldest if a fat tail remains
-        if (fit.dropped > 0) messages.splice(0, messages.length, ...sanitizeToolPairing(fit.messages));
-        req.messages = sanitizeToolPairing(messages);
-        if (imageLimit !== null) req.messages = capImagesTo(req.messages, imageLimit);
+        if (!fitRequest(req)) { sawError = true; aborted = true; break; }
         opts.onEvent({ type: "compacted", text: `Server context limit is ${ctxLimit.toLocaleString()} tokens — compacted to fit and retrying.` });
         continue; // retry the stream with the shrunk request
       }

@@ -139,7 +139,17 @@ test("verification deadline includes asynchronous sandbox startup", async () => 
     expect(result.ok).toBe(false); expect(result.output).toContain("timed out");
     expect(Date.now() - started).toBeLessThan(5000);
   } finally {
-    if (existsSync(binary)) unlinkSync(binary);
+    // On Windows execFile's abort callback can precede executable-handle release.
+    // Keep the deadline assertion above strict; only bounded fixture cleanup waits.
+    const cleanupDeadline = Date.now() + 5000;
+    while (existsSync(binary)) {
+      try { unlinkSync(binary); }
+      catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if (process.platform !== "win32" || !["EPERM", "EBUSY"].includes(code ?? "") || Date.now() >= cleanupDeadline) throw error;
+        await new Promise((resolve) => setTimeout(resolve, 25));
+      }
+    }
     rmdirSync(tools);
   }
 }, 60000);

@@ -5,7 +5,6 @@ import { loadConfig, type CliFlags } from "../config/loader";
 import { buildProvider } from "../providers/registry";
 import { detectLocalModels, detectServerKind, detectLlamaServerContext, detectOllamaContext } from "../providers/local-context";
 import { discoverServers, type DiscoveredServer } from "../providers/server-discovery";
-import { zodToJsonSchema } from "../providers/schema-util";
 import { buildToolRegistry, toolListToSystemPrompt } from "../tools/registry";
 import { createPermissionEngine, approvalDecisionForKey, type ApprovalCallback, type ApprovalRequest, type PermissionEngine } from "../permissions/modes";
 import { makeGrantStore } from "../config/permission-grants";
@@ -35,7 +34,7 @@ import { readFileSync as readFileForLearn, appendFileSync, existsSync } from "no
 import { APP_DIR, SETTINGS_PATH } from "../utils/paths";
 import { ContextTracker } from "../agent/context";
 import { priceFor, contextWindowFor } from "../agent/pricing";
-import { estimateMessagesTokens } from "../agent/token-estimate";
+import { estimateTokens, estimateRequestTokens } from "../agent/token-estimate";
 import { contextBar, contextTone, formatTokens } from "../tui/context-bar";
 import { extractAttachments } from "../agent/attachments";
 import { summarizeConversation } from "../agent/summarize";
@@ -818,9 +817,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         setMessages((prev) => [...prev, { id: `lm-${Date.now()}`, role: "system", text: `${config.provider}: "${model}" isn't loaded — switched to the loaded model "${chosen.id}".` }]);
       }
       if (chosen.contextLength) {
-        const sysTok = Math.ceil(toolListToSystemPrompt(tools).length / 4);
-        const toolTok = Math.ceil(JSON.stringify(tools.map((t) => ({ name: t.name, description: t.description, parameters: t.parameters ?? zodToJsonSchema(t.schema) }))).length / 4);
-        const overhead = sysTok + toolTok;
+        const overhead = estimateRequestTokens({ messages: [], system: toolListToSystemPrompt(tools, { maxTokens: Math.floor(chosen.contextLength * 0.2) }), tools }).total;
         const tight = overhead + 1024 > chosen.contextLength;
         if (tight) {
           // A near-full window is a real problem the user must act on — keep this visible.
@@ -1188,20 +1185,21 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
               setMessages((prev) => [...prev, { id: `sap-${Date.now()}-${prev.length}`, role: "system", text: `     ${line}` }]);
             },
           }))];
-      const systemPrompt = effPlan ? toolListToSystemPrompt(activeTools) + PLAN_MODE_NOTE : undefined;
+      const systemPromptSuffix = effPlan ? PLAN_MODE_NOTE : undefined;
       // Auto-verify gate: skip in plan mode (nothing changes) and on a consult (the
       // supervisor verifies on its own terms). on = quick checks; strict = full.
       const vmode = effPlan || ov ? "off" : config.verifyMode;
       const verifyPlan = vmode === "strict" ? resolveVerify(process.cwd(), config.verify)
         : vmode === "on" ? resolveQuickVerify(process.cwd())
         : undefined;
+      let estimatedInput = 0;
       const result = await runAgentLoop({
         budget: executionBudget,
         verificationRules: config.verificationRules,
         acceptanceChecks: config.acceptanceChecks,
         provider: aProvider,
         tools: activeTools,
-        systemPrompt,
+        systemPromptSuffix,
         model: aModel,
         maxTurns: config.maxTurns,
         prompt: effectivePrompt,
@@ -1212,6 +1210,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         // overstates it). Remember what the loop learned so later turns — and the
         // ctx gauge — size to the truth instead of re-tripping the same 400.
         onContextLimit: (n) => { detectedWindowRef.current = n; trackerRef.current.setWindow(n); setCtxFill(trackerRef.current.contextFill()); },
+        onContextEstimate: (input, window) => { estimatedInput = input; trackerRef.current.setWindow(window); },
         contextThreshold: config.contextThreshold,
         enablePromptCache: config.enablePromptCache,
         enableExtendedThinking: config.enableExtendedThinking,
@@ -1317,7 +1316,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       // report token usage, leaving the gauge at 0. Estimate it from the
       // conversation + system prompt so the bar always reflects reality.
       if (!sawUsage) {
-        const est = estimateMessagesTokens(conversationRef.current, toolListToSystemPrompt(tools));
+        const est = estimatedInput + estimateTokens(buffer);
         setCtxTokens(est);
         setCtxFill(Math.min(1, est / Math.max(1, trackerRef.current.window())));
       }
@@ -2387,7 +2386,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: "· Compacting context…" }]);
         try {
           const tracker = new ContextTracker({});
-          const result = await tracker.compact(msgs, (m) => summarizeConversation(provider, model, m));
+          const result = await tracker.compact(msgs, (m) => summarizeConversation(provider, model, m, undefined, windowFor(model)));
           if (result.removedCount > 0) {
             conversationRef.current = result.messages;
             writeConversationState(sessionRef.current, result.messages);
