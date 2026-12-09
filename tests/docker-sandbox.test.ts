@@ -1,5 +1,6 @@
 import { test, expect } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir, homedir } from "node:os";
 import { join } from "node:path";
 import { SandboxSchema } from "../src/config/schema";
@@ -125,9 +126,23 @@ test("approval previews include the actual host/container boundary and limits", 
 
 test("verification deadline includes asynchronous sandbox startup", async () => {
   const cwd = project();
-  const result = await runVerify({ source: "config", commands: ["echo NEVER_RUN"] }, cwd, undefined, undefined, { permission: createPermissionEngine("bypass"), promptUser: () => "deny", subprocess: { sandbox: configured(), timeoutMs: 1 } });
-  expect(result.ok).toBe(false); expect(result.output).toContain("timed out");
-});
+  const tools = mkdtempSync(join(tmpdir(), "freecode-slow-docker-"));
+  const binary = join(tools, process.platform === "win32" ? "slow-docker.exe" : "slow-docker");
+  try {
+    // A real standalone executable holds startup open. An invalid Bun command
+    // can exit before a 1ms deadline on Linux and never exercise cancellation.
+    const compiled = spawnSync(process.execPath, ["build", "--compile", join(import.meta.dir, "fixtures", "slow-docker.ts"), "--outfile", binary], { encoding: "utf8", timeout: 30000 });
+    if (compiled.error || compiled.status !== 0) throw new Error(`Slow Docker fixture failed to compile: ${compiled.error ?? compiled.stderr}`);
+    const sandbox = SandboxSchema.parse({ mode: "docker", image, dockerPath: binary });
+    const started = Date.now();
+    const result = await runVerify({ source: "config", commands: ["echo NEVER_RUN"] }, cwd, undefined, undefined, { permission: createPermissionEngine("bypass"), promptUser: () => "deny", subprocess: { sandbox, timeoutMs: 50 } });
+    expect(result.ok).toBe(false); expect(result.output).toContain("timed out");
+    expect(Date.now() - started).toBeLessThan(5000);
+  } finally {
+    if (existsSync(binary)) unlinkSync(binary);
+    rmdirSync(tools);
+  }
+}, 60000);
 
 test("closing MCP while its sandbox is starting cancels startup", async () => {
   const client = new McpClient({ name: "cancel-start", command: "node", args: ["-v"], cwd: project(), subprocess: { sandbox: configured() } });
