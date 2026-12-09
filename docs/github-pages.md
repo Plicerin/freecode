@@ -14,7 +14,7 @@ python -m http.server 4173 --bind 127.0.0.1
 
 Open <http://127.0.0.1:4173/site/>. Relative asset URLs work both here and under GitHub Pages' `/freecode/` project path.
 
-Check desktop and narrow mobile widths, keyboard focus, installation tabs (arrow keys/Home/End), and copy buttons. The source instructions remain available without JavaScript. With JavaScript disabled, a quick-start link supplies the other installation options. Reduced-motion preferences disable the cursor animation and smooth scrolling. Clipboard access requires a secure context or localhost; failure displays instructions for manual copying.
+Check desktop and narrow mobile widths, keyboard focus, installation tabs (arrow keys/Home/End), and copy buttons. The npm instructions remain available without JavaScript. With JavaScript disabled, a quick-start link supplies the other installation options. Reduced-motion preferences disable the cursor animation and smooth scrolling. Clipboard access requires a secure context or localhost; failure displays instructions for manual copying.
 
 The site has no analytics, tracking scripts, cookies, forms, or API calls. Google Fonts supplies Manrope and IBM Plex Mono, so a browser may make requests to Google's font services; fallback fonts work if those requests fail. The content security policy allows local scripts/assets and those font services only.
 
@@ -26,7 +26,9 @@ The build job has read-only contents access. The deployment job has `pages: writ
 
 To redeploy, use the **Deploy GitHub Pages** workflow's **Run workflow** action. Inspect the deployment URL and verify the homepage, CSS, JavaScript, and favicon return successfully. If a future custom domain is added, update the canonical URL and Open Graph URL in `site/index.html` as well.
 
-## Claim audit — 2026-12-09
+## Pre-release claim audit — 2026-12-09 (historical)
+
+This snapshot predates v0.1.15. The release reconciliation below supersedes its descriptions of the current release.
 
 Checked the live page against published source at `1b9a826` and the npm `@vrocket/freecode@0.1.14` tarball, downloaded with scripts disabled. This is a source/artifact audit, not a live evaluation of every provider or model.
 
@@ -43,3 +45,12 @@ Checked the live page against published source at `1b9a826` and the npm `@vrocke
 | Terminal illustration | A mock layout, explicitly labeled as such. Removed the invented missing-runtime-test ledger entry; the published ledger does not infer that specific conclusion from a passing typecheck. |
 
 No claim is made for unpublished shared execution budgets, comprehensive per-file verification, isolated agent worktrees, universal model support, or guaranteed autonomous completion. Re-audit the version disclosures when publishing a new npm release or changing the verification implementation.
+
+
+## v0.1.15 release reconciliation — 2026-12-09
+
+The npm release is built from `62fd906`. Version 0.1.15 includes the endpoint-trust/scoped-permission changes, content snapshots, per-file check membership and explicit verification rules, task acceptance checks, and shared execution budgets. Package metadata, the Node build target, startup shim, and installers now agree on Node >=20. The npm package description no longer promises universal model support or automatic proof of correctness.
+
+Validation: 985 tests across 142 files and TypeScript typecheck passed locally. GitHub CI passed the suite/typecheck and clean tarball installations on Node 20 and 22. Package smoke checks exercise startup, budget flags, a mock headless run, and a nonzero exit on budget exhaustion. A leftover Glob timeout that kept Node alive after completion was fixed before publication.
+
+The website defaults to npm installation of 0.1.15 and retains source/mock options. It describes bounded content tracking and inferred/declared verification coverage, not measured test coverage. Cost limits use estimates and cancellation is cooperative. Workflow worktrees, final standalone-workflow verification, universal provider/model compatibility, and guaranteed autonomous task completion remain unsupported claims and are not advertised.
