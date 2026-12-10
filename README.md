@@ -2,11 +2,11 @@
 
 **Total freedom. No guesswork.**
 
-> **Release 0.1.17 (2026-12-09).** This version adds compact startup context, full request estimates, Ollama capability checks, isolated local memory caches, streamed usage accounting and safer compaction. It includes patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing, alongside endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
+> **Release 0.1.18 (2026-12-10).** Adds background MCP startup, a shorter input-cancelled splash, lazy command loading, scoped approval choices, verified one-time Windows process-stop consent, redacted approval logs, explicit Shell identity and collapsed thinking. It retains the context, memory, verification, budget and opt-in Docker protections from earlier releases. ProcessStop is Windows-host-only; general host Shell permission still permits arbitrary code execution. See [HANDOVER.md](HANDOVER.md) for validation and limits.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
-REPL + headless. Multi-LLM, multi-tool. Drop-in Claude Code with the Anthropic lock-in removed. Bun runtime.
+REPL + headless with cloud and local provider adapters. npm installations run on Node.js 20+; source development uses Bun.
 
 Your guide is **Bubo** `(◉‿◉)`, the freecode owl. The confidence badge and execution ledger show which checks passed, which tools ran, and which edits remain unverified. Say `/about` to meet him.
 
@@ -188,7 +188,7 @@ Review $ARGUMENTS for correctness bugs and suggest fixes.
 
 `Ctrl+C` exit · `Ctrl+U` clear input · `Ctrl+T` toggle tasks sidebar · `Ctrl+O` toggle model thinking · `Enter` submit
 
-In the unreleased source and local development build, model reasoning is collapsed by default as `▶ Thinking`. Press `Ctrl+O` to open or close the latest block, or use `/thinking 2` for the previous block (`1` is latest). Use ↑/↓ or Page Up/Page Down to read long blocks; Escape closes the viewer without interrupting the model. `/thinking hide` also closes it. These are keyboard disclosure controls in the terminal, not mouse-click targets. Full reasoning is retained in the redacted session log and restored by `/resume`; hiding it does not change model context or token usage. This applies to provider reasoning events, not prose included in an ordinary final answer.
+In version 0.1.18, model reasoning is collapsed by default as `▶ Thinking`. Press `Ctrl+O` to open or close the latest block, or use `/thinking 2` for the previous block (`1` is latest). Use ↑/↓ or Page Up/Page Down to read long blocks; Escape closes the viewer without interrupting the model. `/thinking hide` also closes it. These are keyboard disclosure controls in the terminal, not mouse-click targets. Full reasoning is retained in the redacted session log and restored by `/resume`; hiding it does not change model context or token usage. This applies to provider reasoning events, not prose included in an ordinary final answer.
 
 
 Type `/` to open a live command menu (filters as you type); `↑`/`↓` to select, `Tab` to complete. `↑`/`↓` otherwise recall input history.
@@ -197,9 +197,9 @@ Type `/` to open a live command menu (filters as you type); `↑`/`↓` to selec
 
 ## Tools
 
-`Bash` · `FileRead` · `FileWrite` · `FileEdit` · `Glob` · `Grep` (ripgrep) · `WebSearch` · `WebFetch` · `ViewImage` · `Agent` · `Skill`
+`Shell` (`Bash` is a legacy alias) · `ProcessStop` · `FileRead` · `FileWrite` · `FileEdit` · `Glob` · `Grep` (ripgrep) · `WebSearch` · `WebFetch` · `ViewImage` · `Agent` · `Skill`
 
-Bash has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped shell, `chmod -R 777 /`. Grep uses `rg` (ripgrep) when it's on PATH and falls back to a built-in search otherwise; both ignore `.git/`, `node_modules/`, `dist/`.
+Shell has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped shell, `chmod -R 777 /`. Grep uses `rg` (ripgrep) when it's on PATH and falls back to a built-in search otherwise; both ignore `.git/`, `node_modules/`, `dist/`.
 
 ## Permissions
 
@@ -209,7 +209,7 @@ Bash has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped sh
 
 Denials identify the complete arguments and working directory. The approval panel contains the full validated arguments: use ↑/↓ or PgUp/PgDn to inspect all pages. Terminal controls and bidi overrides appear as escaped text.
 
-### Responsive startup (unreleased source)
+### Responsive startup (0.1.18)
 
 The terminal renders before configured MCP servers finish connecting. A live
 connecting/failed/ready status shows which integrations are available; built-in
@@ -231,7 +231,7 @@ diff and HTML-conversion libraries load when used. Keep `dist/cli.js`, `dist/mai
 and **all of `dist/chunks/`** together; npm installs the complete layout. Cold disk
 access and terminal dependency loading can still affect the first REPL launch.
 
-### Process termination and approval audit (unreleased source)
+### Process termination and approval audit (0.1.18)
 
 Known process/service termination commands (`taskkill`, `Stop-Process`, `kill`,
 `pkill`, common aliases and direct termination-method calls) are rejected by Shell,
@@ -266,9 +266,9 @@ encoded code, external executables or MCP behavior. General host Shell approval
 still grants arbitrary code execution; use Docker for an OS containment boundary.
 Harness cleanup of its own timed-out/cancelled subprocesses remains automatic.
 
-### Shell identity, execution and logs (unreleased source)
+### Shell identity, execution and logs (0.1.18)
 
-Current source advertises `Shell`, with its actual executable, execution OS and host/Docker boundary. Windows uses PowerShell (7 when installed); native Unix hosts and Docker use explicit POSIX `/bin/sh`. `Bash`, `powershell`, `terminal` and related older call names remain aliases. Legacy Bash hook matchers still fire for Shell; hook payloads and new named approvals use `Shell`. Earlier Bash grants are not silently widened into the new identity—review/approve Shell once with the desired lifetime.
+Version 0.1.18 advertises `Shell`, with its actual executable, execution OS and host/Docker boundary. Windows uses PowerShell (7 when installed); native Unix hosts and Docker use explicit POSIX `/bin/sh`. `Bash`, `powershell`, `terminal` and related older call names remain aliases. Legacy Bash hook matchers still fire for Shell; hook payloads and new named approvals use `Shell`. Earlier Bash grants are not silently widened into the new identity—review/approve Shell once with the desired lifetime.
 
 Windows guidance is required startup context: use `C:/path` or JSON-escaped `C:\\path`, never `/C:/path`; invoke a quoted executable with `& "C:/path/app.exe"`; run PowerShell bodies directly instead of nesting a double-quoted `powershell -Command`. Glob/Grep remain preferable for file searches. Targeted diagnostics reject obvious malformed drive paths, Unix `find` flags, standalone quoted executable strings and unsafe nested-variable expansion, with corrective guidance. These are conservative checks, not a full shell parser. Existing limited Unix translations remain visible: approval previews show original and effective commands plus the executable/boundary, results identify the shell, and complete effective commands are retained in redacted metadata. No automatic rewrite of JSON escaping or Windows drive paths is performed.
 
@@ -276,13 +276,13 @@ Persistent GUI applications need `runInBackground:true`. A detected WPF/Windows 
 
 New background logs live under `~/.freecode/shell-logs/<canonical-project-hash>/`. FileRead can read only that project's harness log files through a validated descriptor; this does not widen ordinary read roots. Empty read roots still deny access, other projects are isolated, and link/hard-link log substitutions and file-tool writes are refused. This exception survives a harness restart for existing project-tagged log files. Earlier unscoped `bg-bash` files are not automatically attributed or granted access.
 
-Each provider attempt now logs a `request` event with the build version, provider/model, actual shell identity, planned input/output limits, tool names and system-prompt hash. The full system prompt, authorization headers and inherited environment values are not logged by this event. Tool results in REPL and headless logs include redacted execution metadata. Installing an updated CLI cannot replace an already-running process: restart freecode and resume the conversation to load these changes. The local development build is `0.1.18-dev.1+shell-contract`; npm remains 0.1.17.
+Each provider attempt now logs a `request` event with the build version, provider/model, actual shell identity, planned input/output limits, tool names and system-prompt hash. The full system prompt, authorization headers and inherited environment values are not logged by this event. Tool results in REPL and headless logs include redacted execution metadata. Installing an updated CLI cannot replace an already-running process: restart freecode and resume the conversation to load these changes.
 
-### Approval scopes (unreleased source)
+### Approval scopes (0.1.18)
 
-The locally validated development build is `0.1.18-dev.1+shell-contract`; restart freecode after installing it to load the new choices. This is not a published npm release.
+Version 0.1.18 includes the choices below. Restart freecode after updating to load them.
 
-The published npm 0.1.17 uses resource/exact-command grants, which can prompt again for each different command or repository edit. Current source adds these explicit choices:
+Version 0.1.17 used resource/exact-command grants, which could prompt for each different command or repository edit. Version 0.1.18 adds these explicit choices:
 
 | Key | Scope | Lifetime |
 | --- | --- | --- |
@@ -327,7 +327,7 @@ Roots resolve relative to the active project; add an absolute path to authorize 
 
 ## Repository trust and execution approval
 
-Bash and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval. In current source they may reuse explicitly saved project approvals; otherwise required confirmation fails closed. Explicit `bypass` remains available for trusted unattended execution.
+Shell and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval. They may reuse explicitly saved project approvals; otherwise required confirmation fails closed. Explicit `bypass` remains available for trusted unattended execution of ordinary tools; ProcessStop always requires interactive one-time consent.
 
 The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered snapshot trust and exact-command grants; explicit `S`/`P` project/tool choices include future edits. Contents and the canonical working directory are rechecked after approval, after asynchronous sandbox setup, and before dispatch; a change during review prevents execution.
 
@@ -352,13 +352,13 @@ Forward required variables explicitly in **user** settings:
 
 `inheritEnv` names parent variables to forward to managed children. Bash's reviewed `env` arguments and an MCP server's user-configured `env` supply explicit child values. Treat each opt-in as credential access. Restart configured MCP servers after changing their startup environment.
 
-Foreground Bash and each verification command default to 120 seconds. `subprocess.timeoutMs` sets verification timeouts and a ceiling for foreground Bash and hooks (maximum 600,000 ms). Bash can request a shorter timeout; hooks retain their own 30-second default. Esc cancels manual `/verify`. Cancellation and deadlines terminate owned Unix process groups or use Windows `taskkill /T /F`; MCP shutdown uses the same tree cleanup. Requests/protocol buffers and tool inputs also have bounds: MCP stdio messages are capped at 8 MiB; tool arguments at 1 MiB combined text, 10,000 entries per collection, 50,000 nodes, and depth 64 before validation. Workflows allow at most 32 stages, 32 tasks per stage, and 32 tasks total at execution.
+Foreground Bash and each verification command default to 120 seconds. `subprocess.timeoutMs` sets verification timeouts and a ceiling for foreground Shell and hooks (maximum 600,000 ms). Shell can request a shorter timeout; hooks retain their own 30-second default. Esc cancels manual `/verify`. Cancellation and deadlines terminate owned Unix process groups or use Windows `taskkill /T /F`; MCP shutdown uses the same tree cleanup. Requests/protocol buffers and tool inputs also have bounds: MCP stdio messages are capped at 8 MiB; tool arguments at 1 MiB combined text, 10,000 entries per collection, 50,000 nodes, and depth 64 before validation. Workflows allow at most 32 stages, 32 tasks per stage, and 32 tasks total at execution.
 
 With sandbox mode off, these controls do not restrict filesystem or network access, CPU, memory, or disk use at the OS level. Explicit `runInBackground:true` jobs intentionally outlive their task and are not stopped by its deadline. Descendants that escape a process group/tree or outlive an exited parent can evade cleanup. User-configured hooks and MCP servers run with the user's privileges; repository trust is not an additional approval gate for their startup. Bypass skips trust and approvals but retains environment filtering and normal foreground timeout handling.
 
 ## Docker sandbox
 
-Set `subprocess.sandbox.mode` to `docker` in **user** settings to run Bash, verification, hooks, and stdio MCP servers in Linux containers. Omission or `{ "mode": "off" }` retains host execution. Container mode is opt-in and stays enforced even in permission `bypass`; repository trust and command approval remain independent gates in manual/auto mode. Startup errors never retry a command on the host.
+Set `subprocess.sandbox.mode` to `docker` in **user** settings to run Shell, verification, hooks, and stdio MCP servers in Linux containers. Omission or `{ "mode": "off" }` retains host execution. Container mode is opt-in and stays enforced even in permission `bypass`; repository trust and command approval remain independent gates in manual/auto mode. Startup errors never retry a command on the host.
 
 Install a current Docker Engine or Docker Desktop using Linux containers, with a running **local** engine, seccomp, and working memory/swap, CPU, and PID limits. Docker must be on an absolute PATH entry outside the project, or specified by an absolute user `dockerPath`. Remote contexts/`DOCKER_HOST` are not used. A private Docker configuration directory prevents ambient contexts, proxies, and registry credentials from changing the launch. freecode does not install Docker, pull images, or build images automatically.
 
@@ -398,7 +398,7 @@ The container can read **all project contents, including `.env`, `.git`, credent
 
 Only explicitly forwarded environment variables and portable locale/terminal settings enter the container; host PATH/home/startup variables are not copied by default. Container HOME/TMPDIR are `/tmp`. Credential forwarding remains an explicit opt-in. Newlines/NUL in Docker environment values are refused.
 
-Sandbox setup is asynchronous and counts toward foreground deadlines. Cancellation, timeout, MCP shutdown, and ordinary command exit force-remove the owned container and its descendants, including processes detached inside it. `runInBackground:true` is refused in sandbox mode. MCP servers remain alive only for their configured session lifecycle; restart freecode after sandbox-policy changes. A server created under a different policy is closed and refused when called. `/doctor` displays the configured sandbox; Bash/verification approval previews show image, network/resources, and host/container workspace mapping.
+Sandbox setup is asynchronous and counts toward foreground deadlines. Cancellation, timeout, MCP shutdown, and ordinary command exit force-remove the owned container and its descendants, including processes detached inside it. `runInBackground:true` is refused in sandbox mode. MCP servers remain alive only for their configured session lifecycle; restart freecode after sandbox-policy changes. A server created under a different policy is closed and refused when called. `/doctor` displays the configured sandbox; Shell/verification approval previews show image, network/resources, and host/container workspace mapping.
 
 Cleanup is best effort during daemon outages, forced termination, or OS crashes. Inspect leftovers with `docker ps -a --filter label=org.freecode.sandbox=true`, review them, and remove individual containers with `docker rm -f <container-id>`. Container creation never executes the project command; only a successful, still-authorized launch starts it. No native Windows AppContainer or macOS/Linux native backend is included.
 
@@ -430,7 +430,7 @@ Run shell commands on lifecycle events via `hooks` in `~/.freecode/settings.json
 
 ## Verification and confidence
 
-Content snapshots detect new, modified, and deleted project files around potentially mutating tools, including Bash, Agent, and failed commands that wrote files. Pre-existing dirty files count only if their content changes during the task. Observed mutations invalidate earlier passing checks. The automatic gate feeds failures back into the agent loop, with at most three attempts.
+Content snapshots detect new, modified, and deleted project files around potentially mutating tools, including Shell, Agent, and failed commands that wrote files. Pre-existing dirty files count only if their content changes during the task. Observed mutations invalidate earlier passing checks. The automatic gate feeds failures back into the agent loop, with at most three attempts.
 
 - `verifyMode` (settings or `--verify-mode`): `off`, `on` (default), or `strict`.
   - **on:** run a detected quick check such as `typecheck`, `build`, `lint`, `cargo check`, or `go build`.
@@ -535,7 +535,7 @@ JSONL append-only, one line per event:
 
 ## Context budgets and local models
 
-These changes are included in npm 0.1.17. For a source checkout, run `npm run build` before launching `dist/cli.js`.
+These context and compaction fixes were introduced in 0.1.17 and remain included. For a source checkout, run `npm run build` before launching `dist/cli.js`.
 
 Startup uses a compact core of safety, tool-use, editing and verification rules. Tool descriptions and argument schemas are supplied through the provider tool definitions instead of repeated in prose. Generated project context, environment details and skill indexes share an allowance of up to 20% of the context window, capped at 4,096 estimated tokens. The required core, explicit custom instructions, plan/subagent restrictions and Docker boundary instructions are preserved even when they exceed that allowance. The full-request guard then decides whether the request fits.
 
@@ -567,7 +567,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-Version **0.1.17** includes the context-budget/model-capability, terminal owl, memory-cache, streamed-usage and compaction fixes, alongside the repository-trust, dependency, subprocess and Docker protections described above. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+Version **0.1.18** adds responsive startup, scoped approvals, explicit Shell identity, verified Windows process-stop consent, approval audit events and collapsed thinking to the earlier context, memory, usage, compaction, verification, budget and opt-in Docker protections. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 
