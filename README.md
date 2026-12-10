@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Project status (2026-12-09): npm v0.1.16.** This version includes patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing, alongside endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
+> **Release 0.1.17 (2026-12-09).** This version adds compact startup context, full request estimates, Ollama capability checks, isolated local memory caches, streamed usage accounting and safer compaction. It includes patched dependencies, repository trust and verification-command approval, filtered subprocess environments, process-tree cancellation, and opt-in Docker sandboxing, alongside endpoint trust, scoped permissions, content-based mutation tracking, per-file verification coverage, and shared task budgets. Local-model performance on complex coding tasks still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md) for current behavior and remaining work.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -40,7 +40,7 @@ Enable shared cross-session memory by writing `~/.freecode/settings.json` (Honch
 
 Memory is scoped per project, so sessions and machines working on the same project can share context without leaking one project's work into another; it's fail-soft, so freecode runs fine without it. Other config (vault keys, session logs) lives in `~/.freecode/` — copy `vault.json` + `vault.key` together to carry device-mode provider keys over.
 
-Unreleased source isolates the local fallback cache by normalized Honcho endpoint (including base path), workspace, human peer, project and credential identity. Changing any of these selects a separate entry; rotating a key requires fresh recall. Version 2 uses opaque hashed identity keys. Older workspace/project-only entries are ignored and discarded on the next successful cache write rather than migrated. Recalled text in `~/.freecode/memory-cache.json` remains plaintext; identity hashing is not encryption or remote authorization. This does not change Honcho's shared assistant peer for a project.
+Version 0.1.17 isolates the local fallback cache by normalized Honcho endpoint (including base path), workspace, human peer, project and credential identity. Changing any of these selects a separate entry; rotating a key requires fresh recall. Version 2 uses opaque hashed identity keys. Older workspace/project-only entries are ignored and discarded on the next successful cache write rather than migrated. Recalled text in `~/.freecode/memory-cache.json` remains plaintext; identity hashing is not encryption or remote authorization. This does not change Honcho's shared assistant peer for a project.
 
 The repository's `install.sh` and `install.ps1` scripts install the same published package and can also configure Honcho. A standalone binary (no runtime at all) is `bun run build:exe` → `dist/freecode`.
 
@@ -438,9 +438,9 @@ JSONL append-only, one line per event:
 
 `/resume` (no id) lists recent sessions; `/resume <id>` reconnects. Messages, tool calls, tool results, thinking, and system notes are all captured.
 
-## Context budgets and local models (unreleased source)
+## Context budgets and local models
 
-These changes are in the current checkout and are not in the published npm 0.1.16 artifact. Run `npm run build` before launching the checkout's `dist/cli.js`.
+These changes are included in npm 0.1.17. For a source checkout, run `npm run build` before launching `dist/cli.js`.
 
 Startup uses a compact core of safety, tool-use, editing and verification rules. Tool descriptions and argument schemas are supplied through the provider tool definitions instead of repeated in prose. Generated project context, environment details and skill indexes share an allowance of up to 20% of the context window, capped at 4,096 estimated tokens. The required core, explicit custom instructions, plan/subagent restrictions and Docker boundary instructions are preserved even when they exceed that allowance. The full-request guard then decides whether the request fits.
 
@@ -472,7 +472,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-The published package version is **0.1.16**, including the repository-trust, dependency, subprocess, and Docker changes described above. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+Version **0.1.17** includes the context-budget/model-capability, terminal owl, memory-cache, streamed-usage and compaction fixes, alongside the repository-trust, dependency, subprocess and Docker protections described above. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 
