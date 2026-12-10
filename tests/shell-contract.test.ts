@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync, closeSync, rmSync, unlinkSync, linkSync, sy
 import { tmpdir } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import { spawnSync } from "node:child_process";
-import { shellIdentity, powerShellDiagnostic, prepareShellCommand, isDotnetGuiLaunch } from "../src/tools/shell-contract";
+import { shellIdentity, shellGuidance, powerShellDiagnostic, prepareShellCommand, isDotnetGuiLaunch } from "../src/tools/shell-contract";
 import { createShellTool } from "../src/tools/bash";
 import { buildToolRegistry, toolListToSystemPrompt } from "../src/tools/registry";
 import { resolveTool } from "../src/tools/resolve";
@@ -35,7 +35,16 @@ describe("one honest Shell contract", () => {
   });
   test("mandatory host syntax examples survive zero optional-context budget", () => {
     const prompt = toolListToSystemPrompt(buildToolRegistry(), { cwd: fixture(), maxTokens: 0 });
-    expect(prompt).toContain(shellIdentity().executable); expect(prompt).toContain("foreground timeouts");
+    expect(prompt).toContain(shellIdentity().executable);
+    const timeoutWarning = /foreground timeouts request process-tree termination/i;
+    expect(prompt).toMatch(timeoutWarning);
+    // Exercise both native shells and Docker on every host. Sentence casing is
+    // presentation; the complete termination warning must survive budgeting.
+    for (const guidance of [
+      shellGuidance({ ...shellIdentity(), kind: "powershell", platform: "Windows", executable: "pwsh.exe", display: "PowerShell" }),
+      shellGuidance({ ...shellIdentity(), kind: "posix", platform: "Linux", executable: "/bin/sh", display: "POSIX /bin/sh" }),
+      shellGuidance(shellIdentity(docker)),
+    ]) expect(guidance).toMatch(timeoutWarning);
     if (process.platform === "win32") { expect(prompt).toContain('with & "C:/path/app.exe"'); expect(prompt).toContain("not /C:/path"); expect(prompt).toContain("Do not nest powershell"); }
     else expect(prompt).toContain("POSIX /bin/sh");
   });
