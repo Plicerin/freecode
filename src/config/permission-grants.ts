@@ -1,84 +1,87 @@
-// Persist resource-scoped "allow always" grants for read-only built-ins so
-// they survive a relaunch. Mutating, command-execution, and external tool grants
-// stay session-only. This machine-managed file is separate from settings.json so
-// it never clobbers hand-edited (possibly commented) config.
+// User-owned, per-project approval storage. Legacy tool-wide keys never grant access.
 import { existsSync, readFileSync, mkdirSync } from "node:fs";
 import { writeFileAtomic } from "../utils/atomic";
 import { join, dirname, isAbsolute } from "node:path";
 import { APP_DIR } from "../utils/paths";
+import { canonicalPath } from "../permissions/scope";
 import type { GrantStore } from "../permissions/modes";
 import { debug } from "../utils/debug";
 
-// Only tool::canonical-path grants persist. Legacy tool-wide grants are ignored,
-// and write, shell, web, and external grants stay within the current session.
-const PERSISTABLE = new Set<string>(["FileRead", "Glob", "Grep", "ViewImage"]);
-
-/** May this tool's allow-always grant be persisted across sessions? */
-export function isPersistableTool(tool: string): boolean {
-  return PERSISTABLE.has(tool);
+const PERSISTABLE = new Set(["FileRead", "Glob", "Grep", "ViewImage"]);
+const TOOL_PREFIX = "project-tool-v1:";
+export interface ProjectToolGrant { root: string; tool: string; boundary: string }
+export function projectToolGrantKey(grant: ProjectToolGrant): string {
+  return TOOL_PREFIX + JSON.stringify([grant.root, grant.tool, grant.boundary]);
 }
-
+export function parseProjectToolGrant(key: string): ProjectToolGrant | undefined {
+  if (typeof key !== "string" || !key.startsWith(TOOL_PREFIX)) return;
+  try {
+    const parts: unknown = JSON.parse(key.slice(TOOL_PREFIX.length));
+    if (!Array.isArray(parts) || parts.length !== 3) return;
+    const [root, tool, boundary] = parts;
+    if (typeof root !== "string" || !isAbsolute(root) || typeof tool !== "string" || !/^[a-zA-Z0-9_.:-]{1,256}$/.test(tool) || typeof boundary !== "string" || !/^[a-f0-9]{64}$/.test(boundary)) return;
+    return { root, tool, boundary };
+  } catch { return; }
+}
+export function isPersistableTool(tool: string): boolean { return PERSISTABLE.has(tool); }
 export function isPersistableGrant(grant: string): boolean {
   if (typeof grant !== "string") return false;
+  if (parseProjectToolGrant(grant)) return true;
   const separator = grant.indexOf("::");
   return separator > 0 && isPersistableTool(grant.slice(0, separator)) && isAbsolute(grant.slice(separator + 2));
 }
-
-// On disk: a per-CWD map of scoped grant keys, so each project folder keeps its
-// own standing approvals independent of the others.
-interface GrantsFile {
-  byCwd?: Record<string, string[]>;
-}
-
-// Under the test runner, ignore the real file unless a path is passed explicitly,
-// so tests stay deterministic and never pollute the real grants file.
+export function grantTool(grant: string): string { return parseProjectToolGrant(grant)?.tool ?? grant.split("::", 1)[0]!; }
+interface GrantsFile { byCwd?: Record<string, unknown> }
 const underTest = process.env.NODE_ENV === "test";
-
-function defaultPath(): string {
-  return join(APP_DIR, "permissions.json");
-}
-
-function readFileSafe(p: string): GrantsFile {
+const defaultPath = () => join(APP_DIR, "permissions.json");
+function readFileSafe(path: string): GrantsFile {
   try {
-    if (!existsSync(p)) return {};
-    return JSON.parse(readFileSync(p, "utf8")) as GrantsFile;
-  } catch {
-    return {};
-  }
+    if (!existsSync(path)) return {};
+    const data: unknown = JSON.parse(readFileSync(path, "utf8"));
+    if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+    const byCwd = (data as GrantsFile).byCwd;
+    return byCwd && typeof byCwd === "object" && !Array.isArray(byCwd) ? { byCwd } : {};
+  } catch { return {}; }
 }
-
-/** Persisted resource-scoped read grants for a project folder. */
+function validForProject(key: string, cwd: string): boolean {
+  if (!isPersistableGrant(key)) return false;
+  const grant = parseProjectToolGrant(key);
+  return !grant || grant.root === canonicalPath(cwd);
+}
+function projectEntries(file: GrantsFile, cwd: string): Array<[string, unknown]> {
+  const root = canonicalPath(cwd);
+  return Object.entries(file.byCwd ?? {}).filter(([path]) => { try { return canonicalPath(path) === root; } catch { return false; } });
+}
 export function readGrants(cwd: string, path?: string): string[] {
   if (path === undefined && underTest) return [];
-  const file = readFileSafe(path ?? defaultPath());
-  const stored = file.byCwd?.[cwd];
-  return Array.isArray(stored) ? stored.filter(isPersistableGrant) : [];
+  const entries = projectEntries(readFileSafe(path ?? defaultPath()), cwd);
+  return [...new Set(entries.flatMap(([, stored]) => Array.isArray(stored) ? stored.filter((key): key is string => typeof key === "string" && validForProject(key, cwd)) : []))];
 }
-
-/** Persist one allow-always grant for a folder. No-op for non-persistable tools
- * and if it's already saved. Never throws — remembering must not break a run. */
-export function persistGrant(cwd: string, tool: string, path?: string): void {
-  if (!isPersistableGrant(tool)) return;
-  if (path === undefined && underTest) return;
-  const p = path ?? defaultPath();
+export function persistGrant(cwd: string, grant: string, path?: string): boolean {
+  if (!validForProject(grant, cwd) || (path === undefined && underTest)) return false;
+  const target = path ?? defaultPath();
   try {
-    mkdirSync(dirname(p), { recursive: true });
-    const file = readFileSafe(p);
-    const byCwd = { ...(file.byCwd ?? {}) };
-    const cur = new Set(byCwd[cwd] ?? []);
-    if (cur.has(tool)) return; // already saved
-    cur.add(tool);
-    byCwd[cwd] = [...cur].sort();
-    writeFileAtomic(p, JSON.stringify({ ...file, byCwd }, null, 2));
-  } catch (e) {
-    debug.warn("could not persist permission grant", String(e));
-  }
+    mkdirSync(dirname(target), { recursive: true });
+    const file = readFileSafe(target);
+    const cur = new Set(readGrants(cwd, target)); cur.add(grant);
+    const byCwd = { ...file.byCwd };
+    for (const [alias] of projectEntries(file, cwd)) delete byCwd[alias];
+    byCwd[canonicalPath(cwd)] = [...cur].sort();
+    writeFileAtomic(target, JSON.stringify({ byCwd }, null, 2));
+    return true;
+  } catch (error) { debug.warn("could not persist permission grant", String(error)); return false; }
 }
-
-/** A GrantStore bound to a project folder, for createPermissionEngine. */
+export function revokeGrants(cwd: string, tool?: string, path?: string): void {
+  if (path === undefined && underTest) return;
+  const target = path ?? defaultPath();
+  if (!existsSync(target)) return;
+  const file = readFileSafe(target);
+  const byCwd = { ...file.byCwd };
+  const remaining = readGrants(cwd, target).filter((key) => grantTool(key) !== tool);
+  for (const [alias] of projectEntries(file, cwd)) delete byCwd[alias];
+  if (tool && remaining.length) byCwd[canonicalPath(cwd)] = remaining;
+  writeFileAtomic(target, JSON.stringify({ byCwd }, null, 2));
+}
 export function makeGrantStore(cwd: string, path?: string): GrantStore {
-  return {
-    load: () => readGrants(cwd, path),
-    persist: (tool) => persistGrant(cwd, tool, path),
-  };
+  return { load: () => readGrants(cwd, path), persist: (grant) => persistGrant(cwd, grant, path), revoke: (tool) => revokeGrants(cwd, tool, path) };
 }

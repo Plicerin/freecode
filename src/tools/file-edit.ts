@@ -1,6 +1,5 @@
 import { readFileSync, writeFileSync, existsSync } from "node:fs";
 import { resolve, isAbsolute } from "node:path";
-import { createTwoFilesPatch, applyPatch } from "diff";
 import { z } from "zod";
 import type { Tool } from "./types";
 import { structuredWriteError } from "./structured-validate";
@@ -214,6 +213,8 @@ export const FileEditTool: Tool<z.infer<typeof ArgsSchema>> = {
     return undefined;
   },
   async run(args, ctx) {
+    const { createTwoFilesPatch, applyPatch } = await import("diff");
+    ctx.signal?.throwIfAborted();
     const unified = args.unifiedDiff ?? args.diff;
     const path = args.path ?? (unified ? pathFromDiffHeader(unified) : undefined);
     if (!path) {

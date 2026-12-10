@@ -1,4 +1,3 @@
-import fg from "fast-glob";
 import { z } from "zod";
 import { getEnv } from "../utils/env";
 import type { Tool } from "./types";
@@ -35,6 +34,7 @@ export const GlobTool: Tool<z.infer<typeof ArgsSchema>> = {
     const blocked = policy && toolScopeViolation("Glob", args, ctx.cwd, policy);
     if (blocked) return { ok: false, output: "", error: blocked };
     try {
+      const { default: fg } = await import("fast-glob");
       ctx.signal?.throwIfAborted();
       const walk = fg(args.pattern, {
         cwd,

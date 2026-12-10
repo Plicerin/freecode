@@ -32,8 +32,8 @@ describe("minimal subprocess environments", () => {
     const previous = process.env.FREECODE_TEST_SECRET; process.env.FREECODE_TEST_SECRET = "fake-fixture-value";
     try {
       const command = "node -e \"process.stdout.write(process.env.FREECODE_TEST_SECRET?'present':'absent')\"";
-      expect((await createBashTool().run({ command }, { cwd: process.cwd() })).output).toBe("absent");
-      expect((await createBashTool().run({ command }, { cwd: process.cwd(), subprocess: { inheritEnv: ["FREECODE_TEST_SECRET"] } })).output).toBe("present");
+      expect((await createBashTool().run({ command }, { cwd: process.cwd() })).output).toMatch(/\nabsent$/);
+      expect((await createBashTool().run({ command }, { cwd: process.cwd(), subprocess: { inheritEnv: ["FREECODE_TEST_SECRET"] } })).output).toMatch(/\npresent$/);
     } finally { if (previous === undefined) delete process.env.FREECODE_TEST_SECRET; else process.env.FREECODE_TEST_SECRET = previous; }
   }, 30000);
   test("hooks use the same filtered environment", async () => {

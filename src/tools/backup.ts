@@ -1,3 +1,4 @@
+import { isShellTool } from "./shell-contract";
 import { existsSync, statSync, readFileSync, mkdirSync, readdirSync, copyFileSync, unlinkSync } from "node:fs";
 import { join, isAbsolute, resolve, dirname, basename } from "node:path";
 import { createHash } from "node:crypto";
@@ -150,7 +151,7 @@ export function snapshotBeforeToolRun(toolName: string, args: unknown, cwd: stri
         const abs = isAbsolute(rel) ? rel : resolve(cwd, rel);
         if (snapshotFile(abs)) done.push(abs);
       }
-    } else if (toolName === "Bash" && typeof a.command === "string") {
+    } else if (isShellTool(toolName) && typeof a.command === "string") {
       const base = typeof a.cwd === "string" ? a.cwd : cwd;
       for (const abs of extractBashWriteTargets(a.command, base)) {
         if (snapshotFile(abs)) done.push(abs);

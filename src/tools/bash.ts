@@ -1,11 +1,12 @@
 import type { ChildProcess } from "node:child_process";
 import { createDeadline } from "../utils/abort";
-import { openSync, closeSync, existsSync, mkdirSync, readFileSync } from "node:fs";
-import { join } from "node:path";
+import { closeSync, readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { z } from "zod";
 import { spawnSubprocess, terminateSubprocess, type SubprocessPolicy } from "../utils/subprocess";
-import { APP_DIR } from "../utils/paths";
-import { translateUnixCommand } from "./win-cmd-translate";
+import { shellIdentity, prepareShellCommand, isDotnetGuiLaunch } from "./shell-contract";
+import { createShellLog } from "./shell-logs";
+export { normalizeForPowerShell, defaultWindowsShell } from "./shell-contract";
 import type { Tool } from "./types";
 
 const ArgsSchema = z.object({
@@ -55,10 +56,7 @@ const STARTUP_GRACE_MS = IS_WINDOWS ? 1000 : 700;
 const SHELL_READY_TIMEOUT_MS = IS_WINDOWS ? 15_000 : 5_000;
 
 /** The shell the Bash tool executes in, for the system prompt and UX. */
-export function bashShellName(policy?: SubprocessPolicy): string {
-  if (policy?.sandbox?.mode === "docker") return "Linux /bin/sh in Docker";
-  return IS_WINDOWS ? "PowerShell" : "bash/sh";
-}
+export function bashShellName(policy?: SubprocessPolicy): string { return shellIdentity(policy).display; }
 
 /** Does a command look like a long-running server/watcher (one that never exits)?
  *  Used to give the RIGHT advice when a foreground run times out — a bigger
@@ -67,36 +65,6 @@ export function looksLikeLongRunningServer(command: string): boolean {
   return /\b(vite|next(\s+dev)?|nuxt|astro\s+dev|ng\s+serve|webpack(-dev)?-server|live-server|http\.server|uvicorn|gunicorn|flask\s+run|rails\s+s(erver)?|php\s+-S|(npm|pnpm|yarn|bun)\s+(run\s+)?(dev|start|serve|watch))\b/i.test(command);
 }
 
-/** Rewrite the bash-isms weak models emit into PowerShell equivalents so they don't
- *  fail. Two layers: (1) translate the Unix COMMANDS they reflexively reach for
- *  (grep/head/tail/which/ls → Select-String/Get-Content/Get-Command/Get-ChildItem)
- *  so `grep foo` works instead of "not recognized"; (2) fix redirection bash-isms —
- *  the big one is `2>/dev/null`, which PowerShell reads as a FILE path (`C:\dev\null`)
- *  and errors on. Both are deterministic; valid PowerShell (`2>&1`, `2>$null`) is
- *  left alone, and command translation passes through anything it can't map faithfully. */
-export function normalizeForPowerShell(command: string): string {
-  return translateUnixCommand(command)
-    .replace(/&>\s*\/dev\/null/g, () => "*>$null")            // bash "&>" both streams
-    .replace(/(\d*)>\s*\/dev\/null/g, (_m, fd) => `${fd}>$null`) // 2>/dev/null, >/dev/null, 1>/dev/null
-    .replace(/\/dev\/null/g, () => "$null");                  // any leftover literal (never a real Windows path)
-}
-
-// Prefer PowerShell 7 (pwsh) when it's installed: it supports `&&` and `||` (which
-// Windows PowerShell 5.1 rejects with "not a valid statement separator") and is far
-// more bash-compatible, so the model's shell commands fail much less. Detected once
-// and cached; always falls back to the ever-present powershell.exe.
-let _winShell: string | null = null;
-export function defaultWindowsShell(): string {
-  if (_winShell) return _winShell;
-  // A probe that starts PowerShell can itself take several seconds under Windows
-  // security scanning. Check the standard install location without launching it.
-  for (const root of [process.env.ProgramW6432, process.env.ProgramFiles]) {
-    if (!root) continue;
-    const candidate = join(root, "PowerShell", "7", "pwsh.exe");
-    if (existsSync(candidate)) return (_winShell = candidate);
-  }
-  return (_winShell = "powershell.exe");
-}
 
 /**
  * Build the spawn invocation for a command. On Windows we run PowerShell
@@ -105,11 +73,8 @@ export function defaultWindowsShell(): string {
  * shell interpret the command string.
  */
 export function spawnArgs(command: string, shellPath?: string, policy?: SubprocessPolicy): { file: string; args: string[]; useShell: boolean } {
-  if (policy?.sandbox && policy.sandbox.mode !== "off") return { file: "/bin/sh", args: ["-c", command], useShell: false };
-  if (IS_WINDOWS) {
-    return { file: shellPath ?? defaultWindowsShell(), args: ["-NoProfile", "-NonInteractive", "-Command", normalizeForPowerShell(command)], useShell: false };
-  }
-  return { file: command, args: [], useShell: true };
+  const plan = prepareShellCommand(command, policy, shellPath);
+  return { file: plan.shell.executable, args: plan.shell.kind === "powershell" ? ["-NoProfile", "-NonInteractive", "-Command", plan.effectiveCommand] : ["-c", plan.effectiveCommand], useShell: false };
 }
 
 interface RunCtx {
@@ -145,15 +110,9 @@ async function runDetached(
   ctx: RunCtx,
   shellPath?: string,
 ): Promise<{ ok: boolean; output: string; error?: string; metadata?: Record<string, unknown> }> {
-  const dir = join(APP_DIR, "bg-bash");
-  mkdirSync(dir, { recursive: true });
-  const logPath = join(dir, `${Date.now()}-${Math.random().toString(36).slice(2, 6)}.log`);
-  let fd: number;
-  try {
-    fd = openSync(logPath, "a");
-  } catch (err) {
-    return Promise.resolve({ ok: false, output: "", error: `Could not open background log: ${(err as Error).message}` });
-  }
+  let logPath: string, fd: number;
+  try { const log = createShellLog(ctx.cwd); logPath = log.path; fd = log.fd; }
+  catch (err) { return { ok: false, output: "", error: `Could not open background log: ${String(err)}` }; }
   // Emit a private readiness marker after the shell has initialized, then start
   // the requested command. The grace period begins at this marker, not at spawn,
   // so a slow PowerShell cold-start cannot make an immediate crash look healthy.
@@ -161,7 +120,7 @@ async function runDetached(
   const wrapped = IS_WINDOWS
     ? `Write-Output '${readyMarker}'; ${args.command}`
     : `printf '%s\\n' '${readyMarker}'; ${args.command}`;
-  const inv = spawnArgs(wrapped, shellPath);
+  const inv = spawnArgs(wrapped, shellPath, ctx.subprocess);
   let child: ChildProcess;
   try {
     child = await spawnSubprocess(inv.file, inv.args, {
@@ -176,7 +135,7 @@ async function runDetached(
     try { closeSync(fd); } catch { /* already closed */ }
   }
   const pid = child.pid;
-  const stopHint = IS_WINDOWS ? `taskkill /PID ${pid} /T /F` : `kill -- -${pid}`;
+  const stopHint = `ProcessStop with pid:${pid} (fresh one-time approval required; Windows host only)`;
 
   return new Promise((resolve) => {
     let settled = false;
@@ -205,7 +164,7 @@ async function runDetached(
           ok: false,
           output: "",
           error: `The background command exited right away (exit code ${code}) instead of staying up.${why}`,
-          metadata: { pid, logPath, background: true },
+          metadata: { pid, logPath, background: true, readiness: "unknown" },
         });
       };
       setTimeout(attempt, 60);
@@ -217,11 +176,11 @@ async function runDetached(
       finish({
         ok: true,
         output:
-          `Started in background (pid ${pid}). Runs until you stop it or this freecode session ends.\n` +
+          `Started in background (pid ${pid}); still running at the startup check. This does not establish GUI readiness or task success.\n` +
           `Output → ${logPath}` +
           (tail ? `\n--- so far ---\n${tail}` : "  (nothing logged yet — read it with FileRead to check progress)") +
           `\nStop it with: ${stopHint}`,
-        metadata: { pid, logPath, background: true },
+        metadata: { pid, logPath, background: true, readiness: "unknown" },
       });
     };
     poll = setInterval(() => {
@@ -239,13 +198,13 @@ async function runDetached(
         ok: false,
         output: "",
         error: `The background shell did not become ready within ${SHELL_READY_TIMEOUT_MS}ms.`,
-        metadata: { pid, logPath, background: true },
+        metadata: { pid, logPath, background: true, readiness: "unknown" },
       });
     }, SHELL_READY_TIMEOUT_MS);
   });
 }
 
-export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof ArgsSchema>> {
+export function createShellTool(opts: BashToolOptions = {}): Tool<z.infer<typeof ArgsSchema>> {
   const allow = opts.allow ?? DEFAULT_ALLOW;
   const deny = opts.deny ?? DEFAULT_DENY;
   const maxOutput = opts.maxOutputBytes ?? 200_000;
@@ -254,11 +213,19 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
     ? "Background execution is unavailable in sandbox mode. Use foreground commands with bounded timeouts."
     : "For a persistent dev server/watcher use runInBackground:true; it returns a pid and log path.";
   return {
-    name: "Bash",
-    description: `Execute a shell command in ${bashShellName(opts.subprocess)}. Use for git, npm, scripts, system inspection. Runs NON-INTERACTIVELY (no stdin) with a ${DEFAULT_TIMEOUT_MS / 1000}s default timeout — for scaffolders/installers pass non-interactive flags (e.g. --yes), and set timeoutMs for long jobs. ${backgroundHelp} Output is truncated if large.`,
+    name: "Shell",
+    shell: shellIdentity(opts.subprocess, opts.shellPath),
+    description: `Execute a shell command in ${shellIdentity(opts.subprocess, opts.shellPath).display} (${shellIdentity(opts.subprocess, opts.shellPath).executable}). Use for git, npm, scripts, system inspection. Runs NON-INTERACTIVELY (no stdin) with a ${DEFAULT_TIMEOUT_MS / 1000}s default timeout — for scaffolders/installers pass non-interactive flags (e.g. --yes), and set timeoutMs for long jobs. ${backgroundHelp} Output is truncated if large.`,
     schema: ArgsSchema,
     permission: "confirm",
     async run(args, ctx) {
+      args = { ...args, cwd: resolve(ctx.cwd, args.cwd ?? ".") };
+      let plan;
+      try { plan = prepareShellCommand(args.command, ctx.subprocess ?? opts.subprocess, opts.shellPath); }
+      catch (error) { return { ok: false, output: "", error: String((error as Error).message ?? error) }; }
+      if (!args.runInBackground && isDotnetGuiLaunch(args.command, resolve(args.cwd ?? ctx.cwd))) return { ok: false, output: "", error: "This dotnet run targets a persistent GUI application. Use runInBackground:true; a foreground timeout would request termination of its process tree and could close the app." };
+      const execution = { ...plan, cwd: resolve(args.cwd ?? ctx.cwd) };
+      const report = (result: import("./types").ToolResult): import("./types").ToolResult => ({ ...result, output: `[Shell: ${plan.shell.display}; ${plan.shell.platform}; ${plan.shell.boundary}]\n` + (plan.translated ? `Translated command: ${plan.effectiveCommand.slice(0, 4000)}${plan.effectiveCommand.length > 4000 ? " [full command in session metadata]" : ""}\n` : "") + result.output, metadata: { ...result.metadata, execution } });
       const selected = ctx.subprocess ?? opts.subprocess;
       ctx = { ...ctx, subprocess: selected && { ...selected, projectRoot: selected.projectRoot ?? ctx.cwd } };
       if (ctx.signal?.aborted) return { ok: false, output: "", error: "Interrupted before command start." };
@@ -276,8 +243,9 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
         return { ok: false, output: "", error: "Command not in allowlist" };
       }
       if (args.runInBackground) {
-        if (ctx.subprocess?.sandbox && ctx.subprocess.sandbox.mode !== "off") return { ok: false, output: "", error: "Background Bash is unavailable in sandbox mode. Use a foreground command with a bounded timeout." };
-        return runDetached(args, ctx, opts.shellPath);
+        if (ctx.subprocess?.sandbox && ctx.subprocess.sandbox.mode !== "off") return { ok: false, output: "", error: "Background Shell is unavailable in sandbox mode. Use a foreground command with a bounded timeout." };
+        try { return report(await runDetached(args, ctx, opts.shellPath)); }
+        catch (error) { return report({ ok: false, output: "", error: `Failed to start background command: ${String(error)}` }); }
       }
       const timeoutMs = Math.min(args.timeoutMs ?? ctx.subprocess?.timeoutMs ?? DEFAULT_TIMEOUT_MS, ctx.subprocess?.timeoutMs ?? 600_000);
       const watch = createDeadline(ctx.signal, timeoutMs);
@@ -291,11 +259,11 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
         let settled = false;
         let forceTimer: ReturnType<typeof setTimeout> | undefined;
         const abortedMessage = () => watch.timedOut()
-          ? `Command timed out after ${timeoutMs}ms.` + (looksLikeLongRunningServer(args.command) ? " Use runInBackground:true for a server when sandbox mode is off." : "")
-          : "Interrupted.";
+          ? `Command timed out after ${timeoutMs}ms. Process-tree termination was requested and may have closed the application.` + (looksLikeLongRunningServer(args.command) ? " Use runInBackground:true for a server when sandbox mode is off." : "")
+          : "Interrupted. Process-tree termination was requested and may have closed the application.";
         const settle = (result: { ok: boolean; output: string; error?: string; metadata?: Record<string, unknown> }) => {
           if (settled) return; settled = true;
-          watch.clear(); clearTimeout(forceTimer); watch.signal.removeEventListener("abort", onAbort); resolve(result);
+          watch.clear(); clearTimeout(forceTimer); watch.signal.removeEventListener("abort", onAbort); resolve(report(result));
         };
         const onAbort = () => {
           void terminateSubprocess(child);
@@ -314,3 +282,6 @@ export function createBashTool(opts: BashToolOptions = {}): Tool<z.infer<typeof 
     },
   };
 }
+
+/** Backwards-compatible constructor; the advertised tool name is Shell. */
+export const createBashTool = createShellTool;

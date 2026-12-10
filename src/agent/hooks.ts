@@ -1,3 +1,4 @@
+import { isShellTool } from "../tools/shell-contract";
 import { spawnSubprocess, type SubprocessPolicy } from "../utils/subprocess";
 import { spawnArgs } from "../tools/bash";
 import { debug } from "../utils/debug";
@@ -70,7 +71,8 @@ export async function runHooks(
   for (const hook of entries) {
     if (hook.matcher && toolName !== undefined) {
       try {
-        if (!new RegExp(hook.matcher).test(toolName)) continue;
+        const matcher = new RegExp(hook.matcher);
+        if (!matcher.test(toolName) && !(isShellTool(toolName) && matcher.test(toolName === "Shell" ? "Bash" : "Shell"))) continue;
       } catch {
         continue; // invalid matcher → treat as non-matching
       }

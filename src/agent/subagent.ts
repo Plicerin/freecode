@@ -39,6 +39,8 @@ const SUBAGENT_NOTE =
   "of what you found or did. That final message is your ENTIRE return value to the orchestrator, so " +
   "put the answer there — no preamble, no 'let me know if'.";
 
+import { resolveTool } from "../tools/resolve";
+
 export function subAgentSystemPrompt(tools: Tool[], specialization?: string): string {
   const base = toolListToSystemPrompt(tools) + SUBAGENT_NOTE;
   return specialization ? `${base}\n\n${specialization}` : base;
@@ -57,7 +59,7 @@ export async function runSubAgent(
 ): Promise<{ ok: boolean; output: string; turns: number }> {
   // A typed agent runs with only its allowlisted tools (e.g. explore = read-only).
   const tools = opts.agentType?.tools
-    ? opts.tools.filter((t) => opts.agentType!.tools!.includes(t.name))
+    ? opts.tools.filter((t) => opts.agentType!.tools!.some(name => resolveTool(opts.tools, name)?.name === t.name))
     : opts.tools;
   const result = await runAgentLoop({
     cwd: opts.cwd,

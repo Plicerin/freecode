@@ -115,7 +115,7 @@ test("verification, hooks, and MCP cannot escape a required but unavailable sand
 
 test("sandboxed background execution is refused rather than running on the host", async () => {
   const cwd = project(); const result = await createBashTool().run({ command: "echo unsafe", runInBackground: true }, { cwd, subprocess: { sandbox: configured() } });
-  expect(result.ok).toBe(false); expect(result.error).toContain("Background Bash is unavailable");
+  expect(result.ok).toBe(false); expect(result.error).toContain("Background Shell is unavailable");
 });
 
 test("approval previews include the actual host/container boundary and limits", async () => {

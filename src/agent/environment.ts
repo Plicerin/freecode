@@ -127,7 +127,7 @@ export function environmentLines(env: EnvironmentInfo, platform: string, shell: 
   const out = [
     "Environment:",
     `- Operating system: ${platform}`,
-    `- Shell (the Bash tool executes commands here): ${shell}`,
+    `- Shell (the Shell tool executes commands here): ${shell}`,
     `- Runtime on PATH: ${bun ? `bun ${bun}, ` : ""}node ${process.versions.node}`,
     `- Current working directory: ${env.cwd}`,
   ];

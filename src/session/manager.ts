@@ -26,10 +26,12 @@ function redactDeep<T>(v: T): T {
 }
 
 export type SessionEvent =
+  | { kind: "approval"; ts: string; audit: import("../permissions/approval-audit").ApprovalAudit }
+  | { kind: "request"; ts: string; version: string; request: NonNullable<import("../agent/loop").AgentEvent["request"]> }
   | { kind: "user"; text: string; ts: string }
   | { kind: "assistant"; text: string; ts: string; usage?: Record<string, number> }
   | { kind: "tool_call"; id: string; name: string; args: Record<string, unknown>; ts: string }
-  | { kind: "tool_result"; id: string; output: string; ok: boolean; ts: string; durationMs: number }
+  | { kind: "tool_result"; id: string; output: string; ok: boolean; ts: string; durationMs: number; metadata?: Record<string, unknown> }
   | { kind: "thinking"; text: string; ts: string }
   | { kind: "title"; text: string; ts: string }
   | { kind: "system"; text: string; ts: string };

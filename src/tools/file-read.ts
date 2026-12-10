@@ -3,6 +3,7 @@ import { resolve, isAbsolute } from "node:path";
 import { z } from "zod";
 import type { Tool } from "./types";
 import { suggestPath } from "./suggest-path";
+import { isProjectShellLog, readProjectShellLog } from "./shell-logs";
 import { fileScopeViolation } from "../permissions/scope";
 
 const ArgsSchema = z.object({
@@ -40,7 +41,7 @@ export const FileReadTool: Tool<z.infer<typeof ArgsSchema>> = {
   permission: "safe",
   async run(args, ctx) {
     const abs = isAbsolute(args.path) ? args.path : resolve(ctx.cwd, args.path);
-    const blocked = ctx.accessPolicy && fileScopeViolation(abs, false, ctx.accessPolicy);
+    const blocked = ctx.accessPolicy && fileScopeViolation(abs, false, ctx.accessPolicy, true);
     if (blocked) return { ok: false, output: "", error: blocked };
     if (!existsSync(abs)) {
       const hint = suggestPath(abs);
@@ -54,7 +55,10 @@ export const FileReadTool: Tool<z.infer<typeof ArgsSchema>> = {
     let buf: Buffer;
     let bytesTruncated: boolean;
     try {
-      ({ buf, bytesTruncated } = readBounded(abs, stat.size, READ_BYTE_CAP));
+      if (ctx.accessPolicy?.projectRoot && isProjectShellLog(abs, ctx.accessPolicy.projectRoot)) {
+        const log = readProjectShellLog(abs, ctx.accessPolicy.projectRoot, READ_BYTE_CAP);
+        buf = log.buf; bytesTruncated = log.size > READ_BYTE_CAP;
+      } else ({ buf, bytesTruncated } = readBounded(abs, stat.size, READ_BYTE_CAP));
     } catch (err) {
       return { ok: false, output: "", error: `Failed to read: ${String(err)}` };
     }

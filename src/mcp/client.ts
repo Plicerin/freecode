@@ -116,7 +116,7 @@ export class McpClient {
   }
 
   async close(): Promise<void> {
-    this.closed = true;
+    this.failAll(new Error(`MCP server '${this.name}' was closed.`));
     this.startup?.abort(new Error("MCP startup was cancelled."));
     if (!this.proc) return;
     try { this.proc.stdin?.end(); } catch { /* ignore */ }

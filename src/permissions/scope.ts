@@ -1,3 +1,4 @@
+import { isProjectShellLog } from "../tools/shell-logs";
 import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, join, relative, resolve } from "node:path";
 
@@ -9,6 +10,7 @@ export interface PermissionScopes {
 }
 
 export interface AccessPolicy {
+  readonly projectRoot?: string;
   readonly readRoots: readonly string[];
   readonly writeRoots: readonly string[];
   readonly webOrigins?: readonly string[];
@@ -44,12 +46,13 @@ function within(root: string, target: string): boolean {
 export function sensitivePath(path: string): boolean {
   const parts = resolve(path).replace(/\\/g, "/").toLowerCase().split("/");
   return parts.some((part, index) => part === ".env" || part.startsWith(".env.") || /\.(pem|key)$/.test(part)
-    || (parts[index - 1] === ".freecode" && ["settings.json", "permissions.json", "repository-trust.json"].includes(part))
+    || (parts[index - 1] === ".freecode" && ["settings.json", "permissions.json", "repository-trust.json", "shell-logs"].includes(part))
     || [".ssh", ".aws", ".git", ".npmrc", ".netrc", ".freecode-profile.json", "vault.json", "id_rsa", "id_ed25519"].includes(part));
 }
 
 export function resolveAccessPolicy(cwd: string, scopes: PermissionScopes = {}): AccessPolicy {
   return Object.freeze({
+    projectRoot: canonicalPath(cwd),
     readRoots: Object.freeze((scopes.readRoots ?? [cwd]).map((p) => canonicalPath(resolve(cwd, p)))),
     writeRoots: Object.freeze((scopes.writeRoots ?? [cwd]).map((p) => canonicalPath(resolve(cwd, p)))),
     webOrigins: scopes.webOrigins && Object.freeze(scopes.webOrigins.map((p) => new URL(p).origin)),
@@ -57,9 +60,10 @@ export function resolveAccessPolicy(cwd: string, scopes: PermissionScopes = {}):
   });
 }
 
-export function fileScopeViolation(path: string, write: boolean, policy: AccessPolicy): string | undefined {
+export function fileScopeViolation(path: string, write: boolean, policy: AccessPolicy, allowShellLog = false): string | undefined {
   try {
     const target = canonicalPath(path);
+    if (!write && allowShellLog && policy.readRoots.length && policy.projectRoot && isProjectShellLog(path, policy.projectRoot)) return undefined;
     if (!(write ? policy.writeRoots : policy.readRoots).some((root) => within(root, target))) {
       return `Path is outside the configured ${write ? "writeRoots" : "readRoots"}. Add an explicit root in user settings.permissions.`;
     }
@@ -95,7 +99,7 @@ export function toolPath(tool: string, args: Record<string, unknown>, cwd: strin
 export function toolScopeViolation(tool: string, args: Record<string, unknown>, cwd: string, policy: AccessPolicy): string | undefined {
   const path = toolPath(tool, args, cwd);
   if (path) {
-    const error = fileScopeViolation(path, tool === "FileWrite" || tool === "FileEdit", policy);
+    const error = fileScopeViolation(path, tool === "FileWrite" || tool === "FileEdit", policy, tool === "FileRead");
     if (error) return error;
     if (tool === "FileEdit") {
       const readError = fileScopeViolation(path, false, policy);

@@ -15,7 +15,7 @@ import { ExecutionBudget, withExecutionBudget } from "../agent/execution-budget"
 import { combineSignals } from "../utils/abort";
 import { snapshotChanges, changedFiles } from "../agent/change-tracker";
 import { resolveChangedVerification } from "../agent/verify";
-import { branch as gitBranch, commitPushPr, issue as ghIssue, prComments } from "./git-workflow";
+
 import { createAgentTool } from "../tools/agent";
 import { resolveAgentTypes } from "../agent/agent-types";
 import { resolveSkills, getSkill } from "../agent/skills";
@@ -23,7 +23,10 @@ import { resolveWorkflows, getWorkflow, runWorkflow, composeWorkflow, type Workf
 import { filterChatModels, orderChatModels, pickerWindow, searchModels, sortFreeFirst } from "../tui/model-picker";
 import { matchCommands, resolveSubmit } from "../tui/slash-complete";
 import { createApprovalQueue } from "../tui/approval-queue";
-import { approvalPreviewPage } from "../tui/approval-preview";
+import { defaultRepositoryTrust } from "../permissions/repository-trust";
+import { thinkingLabel, thinkingDisplayText, thinkingPage, selectThinking, thinkingInput } from "../tui/thinking";
+import { approvalOptions, processStopSummary } from "../tui/approval-options";
+import { approvalPreviewText, approvalPreviewPage } from "../tui/approval-preview";
 import { resolvePlugins, setPluginEnabled, installPlugin, uninstallPlugin } from "../plugins";
 import { startBackground } from "../background/runner";
 import { reapJobs } from "../background/registry";
@@ -40,7 +43,8 @@ import { extractAttachments } from "../agent/attachments";
 import { summarizeConversation } from "../agent/summarize";
 import { Vault } from "../config/vault";
 import { loadCustomCommands, expandCommand } from "./custom-commands";
-import { executeBench, formatBenchPlain } from "./bench";
+import { animateStartupSplash } from "../tui/startup-splash";
+import { mcpSummary } from "../mcp/manager";
 import { previewToolResult } from "../tui/preview";
 import { type Confidence, nextConfidence } from "../tui/confidence";
 import { ICON, SPINNER_FRAMES } from "../tui/icons";
@@ -198,6 +202,7 @@ export function restoredMessagesFromEvents(events: SessionEvent[], sessionId: st
   events.forEach((e, i) => {
     const id = `${sessionId}-${i}`;
     if (e.kind === "user") out.push({ id, role: "user", text: e.text });
+    else if (e.kind === "thinking" && e.text.trim()) out.push({ id, role: "reasoning", text: e.text });
     else if (e.kind === "assistant") { if (e.text.trim()) out.push({ id, role: "assistant", text: e.text }); }
     else if (e.kind === "tool_call") out.push({ id, role: "tool", text: `${ICON.toolCall} ${e.name}(${JSON.stringify(e.args).slice(0, 120)})`, toolName: e.name });
     else if (e.kind === "tool_result") out.push({ id, role: "tool", text: previewToolResult(e.output), toolName: "result", ok: e.ok });
@@ -222,7 +227,7 @@ export function inputHistoryFromEvents(events: SessionEvent[]): string[] {
   return out;
 }
 
-const SLASH_COMMANDS = ["/model", "/models", "/new", "/resume", "/rename", "/context", "/cost", "/memory", "/config", "/doctor", "/diff", "/commit", "/commit-push-pr", "/branch", "/issue", "/pr-comments", "/review", "/security-review", "/autofix-pr", "/explore", "/agents", "/skills", "/learn", "/goal", "/expand", "/recover", "/workflows", "/ultraplan", "/bg", "/plugins", "/provider", "/scan", "/consult", "/advisor", "/plan", "/verify", "/bench", "/log", "/mcp", "/help", "/compact", "/about", "/exit"];
+const SLASH_COMMANDS = ["/model", "/models", "/new", "/resume", "/rename", "/context", "/cost", "/memory", "/config", "/doctor", "/permissions", "/diff", "/commit", "/commit-push-pr", "/branch", "/issue", "/pr-comments", "/review", "/security-review", "/autofix-pr", "/explore", "/agents", "/skills", "/learn", "/goal", "/thinking", "/expand", "/recover", "/workflows", "/ultraplan", "/bg", "/plugins", "/provider", "/scan", "/consult", "/advisor", "/plan", "/verify", "/bench", "/log", "/mcp", "/help", "/compact", "/about", "/exit"];
 
 // Spinner frames — proof of life while a turn runs. Not the braille snake every
 // The "Working…" spinner + all UI glyphs come from the central icon set
@@ -259,6 +264,7 @@ const COMMAND_DESC: Record<string, string> = {
   "/plan": "toggle read-only plan mode",
   "/cost": "session token usage + cost",
   "/config": "show the resolved configuration",
+  "/permissions": "list/revoke approvals (/permissions revoke <tool|all>)",
   "/doctor": "diagnose setup (provider, key, git, env)",
   "/diff": "show the working-tree git diff",
   "/commit": "stage all changes and commit (/commit <message>)",
@@ -277,6 +283,7 @@ const COMMAND_DESC: Record<string, string> = {
   "/bg": "run a prompt as a detached background job, or list jobs (/bg [prompt])",
   "/learn": "self-improvement: propose (/learn), save (/learn save <n|all>), score (/learn stats), prune",
   "/goal": "work autonomously toward an objective until done (/goal <objective>, /goal stop)",
+  "/thinking": "toggle thinking details; /thinking [n] opens an older block (1 = latest), /thinking hide closes",
   "/expand": "show the full output of a truncated tool result (/expand [n], n=1 = most recent)",
   "/recover": "restore an earlier version of a file from backups/session log to <file>.recovered (/recover <file> [n])",
   "/plugins": "list/install/uninstall/enable/disable plugins (/plugins install <git-url|path>)",
@@ -438,7 +445,7 @@ function Intro({ provider, model, endpoint, isLocal, providerNote, hasKey, theme
 
 // One transcript line. Shared between the Static scrollback (settled turns)
 // and the live region (the turn in flight) so both render identically.
-function MessageLine({ m, theme }: { m: UiMessage; theme: ReturnType<typeof makeTheme> }): JSX.Element {
+export function MessageLine({ m, theme }: { m: UiMessage; theme: ReturnType<typeof makeTheme> }): JSX.Element {
   // Assistant output gets markdown-aware rendering: fenced code blocks are
   // syntax-highlighted and inline `code` is coloured (instead of flat white).
   if (m.role === "assistant") {
@@ -472,7 +479,7 @@ function MessageLine({ m, theme }: { m: UiMessage; theme: ReturnType<typeof make
     return <Box marginLeft={2}><Text color={theme.hex.warning} bold>{`${ICON.warn} `}{m.text}</Text></Box>;
   }
   if (m.role === "reasoning") {
-    return <Box marginLeft={2}><Text color={theme.dim} italic>{`${ICON.thinking} `}{m.text}</Text></Box>;
+    return <Box marginLeft={2}><Text color={theme.dim} italic>{thinkingLabel()}</Text></Box>;
   }
   return (
     <Box marginLeft={2}>
@@ -498,7 +505,7 @@ export async function startRepl(opts: ReplOptions = {}): Promise<void> {
 
   const { McpManager } = await import("../mcp/manager");
   const mcp = new McpManager(config.subprocess);
-  await mcp.startAll(config.mcpServers);
+  // Render first. The mounted REPL subscribes and connects MCP in the background.
 
   const { render } = await import("ink");
   const instance = render(
@@ -531,8 +538,26 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   const provider = useMemo(() => buildProvider(config), [config]);
   // MCP tools/status live in state so `/mcp add|remove` can hot-load servers
   // without a restart. Seeded from the manager's startup connections.
-  const [mcpTools, setMcpTools] = useState<Tool[]>(() => mcp?.tools ?? extraTools ?? []);
-  const [mcpStatusState, setMcpStatusState] = useState<McpServerStatus[]>(() => mcp?.status ?? mcpStatus ?? []);
+  const [mcpTools, setMcpTools] = useState<Tool[]>(() => mcp ? [...mcp.tools] : extraTools ?? []);
+  const [mcpStatusState, setMcpStatusState] = useState<McpServerStatus[]>(() => mcp ? [...mcp.status] : mcpStatus ?? []);
+  const [mcpStarting, setMcpStarting] = useState(() => !!mcp && Object.values(config.mcpServers ?? {}).some(server => !server.disabled));
+  const initialPromptRef = useRef(initialPrompt);
+  const startupMcpReported = useRef(false);
+  useEffect(() => {
+    if (!mcp) return;
+    let mounted = true;
+    const sync = () => { setMcpTools([...mcp.tools]); setMcpStatusState([...mcp.status]); };
+    const unsubscribe = mcp.subscribe(sync);
+    sync();
+    void mcp.startAll(config.mcpServers).catch(error => { if (mounted) setErrorLine(`MCP startup failed: ${String(error)}`); }).finally(() => { if (mounted) { sync(); setMcpStarting(false); } });
+    return () => { mounted = false; unsubscribe(); };
+  }, [mcp]);
+  useEffect(() => {
+    if (mcpStarting || startupMcpReported.current) return;
+    const text = mcpSummary(mcpStatusState);
+    if (text) setMessages(prev => [...prev, { id: "mcp-init", role: "system", text }]);
+    startupMcpReported.current = true;
+  }, [mcpStarting, mcpStatusState]);
   const tools = useMemo(
     () => [
       ...buildToolRegistry({
@@ -554,8 +579,9 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   // drops your approvals so a tool you allowed-always keeps re-prompting. Pin it
   // in a ref (created once); a live permission-mode change syncs onto it below
   // instead of rebuilding, so switching provider/model never forgets approvals.
+  const sessionRef = useRef<Session>(undefined as unknown as Session);
   const permissionRef = useRef<PermissionEngine | null>(null);
-  if (!permissionRef.current) permissionRef.current = createPermissionEngine(config.permissionMode, { grants: makeGrantStore(process.cwd()), scopes: config.permissions });
+  if (!permissionRef.current) permissionRef.current = createPermissionEngine(config.permissionMode, { grants: makeGrantStore(process.cwd()), scopes: config.permissions, audit: (audit) => appendEvent(sessionRef.current, { kind: "approval", ts: audit.ts, audit }) });
   const permission = permissionRef.current;
   useEffect(() => { permission.setMode(config.permissionMode); }, [config.permissionMode]);
   useEffect(() => { permission.setScopes(config.permissions); }, [config.permissions]);
@@ -566,7 +592,6 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       pricing: priceFor(config.model, config.provider),
     }),
   );
-  const sessionRef = useRef<Session>(undefined as unknown as Session);
   const memoryRef = useRef<MemoryStore | undefined>(undefined); // cross-session memory (Honcho)
   const conversationRef = useRef<ChatMessage[]>([]); // running provider-format history
   // The context window a LOCAL server actually loaded the model with (LM Studio),
@@ -607,6 +632,19 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   );
 
   const [messages, setMessages] = useState<UiMessage[]>([]);
+  // A separate bounded viewer leaves append-only terminal scrollback untouched.
+  const [thinkingView, setThinkingView] = useState<{ id: string; offset: number } | null>(null);
+  const selectedThinking = thinkingView ? messages.find((m) => m.id === thinkingView.id && m.role === "reasoning") : undefined;
+  const thinkingRows = Math.max(1, (process.stdout.rows ?? 24) - 20);
+  const thinkingDetails = useMemo(() => selectedThinking
+    ? thinkingPage(selectedThinking.text, Math.max(12, (process.stdout.columns ?? 80) - 8), thinkingRows, thinkingView?.offset ?? 0)
+    : null, [selectedThinking, thinkingRows, thinkingView?.offset, process.stdout.columns]);
+  function toggleThinking(): void {
+    if (thinkingView) { setThinkingView(null); return; }
+    const target = selectThinking(messages, 1);
+    if (target) setThinkingView({ id: target.id, offset: 0 });
+    else setErrorLine("No model thinking has been received in this session.");
+  }
   // How many leading messages are "settled" (turn finished, no longer changing)
   // and so can live in <Static> — written to terminal scrollback once and never
   // re-rendered. Only the in-flight turn stays in the dynamic region, which
@@ -673,7 +711,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   const [pending, setPending] = useState<ApprovalRequest | null>(null);
   const [approvalOffset, setApprovalOffset] = useState(0);
   useEffect(() => { setApprovalOffset(0); }, [pending]);
-  const approvalPageSize = Math.max(3, (process.stdout.rows ?? 24) - 12);
+  const approvalPageSize = pending?.tool === "ProcessStop" ? Math.max(1, (process.stdout.rows ?? 24) - 23) : Math.max(3, (process.stdout.rows ?? 24) - 22);
   const approvalWidth = Math.max(12, (process.stdout.columns ?? 80) - 6);
   const approvalPage = useMemo(() => pending ? approvalPreviewPage(pending, approvalWidth, approvalPageSize, approvalOffset) : null,
     [pending, approvalWidth, approvalPageSize, approvalOffset]);
@@ -888,6 +926,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   // back past the old length — the screen looks frozen. Remounting (fresh epoch) with
   // base 0 gives Static a clean index that renders the new transcript from the top.
   function resetStaticWindow(): void {
+    setThinkingView(null);
     setStaticBase(0);
     setStaticEpoch((e) => e + 1);
     setSettled(0);
@@ -924,11 +963,9 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   const [introReady, setIntroReady] = useState(false);
   const [eyeTick, setEyeTick] = useState(0);
   useEffect(() => {
-    if (reducedMotion) { setIntroReady(true); return; }
-    const id = setInterval(() => setEyeTick((t) => t + 1), 220);
-    const settle = setTimeout(() => { clearInterval(id); setIntroReady(true); }, 3000);
-    return () => { clearInterval(id); clearTimeout(settle); };
-  }, [reducedMotion]);
+    if (introReady) return;
+    return animateStartupSplash(reducedMotion, () => setEyeTick(t => t + 1), () => setIntroReady(true));
+  }, [reducedMotion, introReady]);
   // A look-around cycle: center → right → center → left, by eye-cell offset.
   const EYE_DART = [0, 1, 2, 1, 0, -1, -2, -1];
   const introEye = introReady ? 0 : (EYE_DART[eyeTick % EYE_DART.length] ?? 0);
@@ -1072,18 +1109,15 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
     setupMemory(sessionRef.current.id);
     // Remember this session's provider/model so the next launch reopens here.
     writeLastSession({ provider: config.provider, model, baseUrl: config.baseUrl }, undefined, process.cwd());
-    if (mcpStatus && mcpStatus.length > 0) {
-      const ok = mcpStatus.filter((s) => s.ok);
-      const toolCount = ok.reduce((n, s) => n + s.toolCount, 0);
-      const failed = mcpStatus.filter((s) => !s.ok);
-      let text = `MCP: ${ok.length}/${mcpStatus.length} server(s) connected, ${toolCount} tool(s) available`;
-      if (failed.length) text += ` — failed: ${failed.map((s) => `${s.name} (${s.error})`).join("; ")}`;
-      setMessages((prev) => [...prev, { id: "mcp-init", role: "system", text }]);
-    }
-    if (initialPrompt) {
-      void submit(initialPrompt);
-    }
   }, []);
+  // Keep --prompt's original complete-MCP-tool-list semantics without hiding UI.
+  useEffect(() => {
+    if (mcpStarting || busy || !initialPromptRef.current) return;
+    const prompt = initialPromptRef.current;
+    initialPromptRef.current = undefined;
+    setIntroReady(true);
+    void submit(prompt);
+  }, [mcpStarting, busy]);
 
   async function submit(prompt: string, opts?: { budget?: ExecutionBudget; skipEcho?: boolean; override?: { provider: ReturnType<typeof buildProvider>; model: string; providerId: string } }): Promise<{ text: string; aborted: boolean; toolCalls: number }> {
     if (!prompt.trim() || busy) return { text: "", aborted: false, toolCalls: 0 };
@@ -1116,6 +1150,12 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
     // deriver that the USER is a reviewer — polluting identity across projects.
     if (!ov) memoryRef.current?.record("user", prompt);
     if (failed.length) setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: failed.join("\n") }]);
+    let thinkingBuffer = "";
+    const persistThinking = (): void => {
+      if (!thinkingBuffer) return;
+      appendEvent(sessionRef.current, { kind: "thinking", text: thinkingBuffer, ts: new Date().toISOString() });
+      thinkingBuffer = "";
+    };
     let buffer = "";
     let streamedAny = false;
     let aborted = false;
@@ -1228,6 +1268,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           // Before handling any DISCRETE event (tool call/result, usage, ledger,
           // …), flush the buffered stream text so the assistant bubble is complete
           // and ordered ahead of whatever the discrete event appends.
+          if (e.type !== "thinking_delta") persistThinking();
           if (e.type !== "thinking_delta" && e.type !== "text_delta") flushStream();
           // Speedometer: count every produced char (reasoning + answer) and start
           // the clock on the first token of this generation burst.
@@ -1238,13 +1279,14 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             requestOutputChars += e.text.length;
           }
           if (e.type === "request_start") {
+            if (e.request) appendEvent(sessionRef.current, { kind: "request", ts: new Date().toISOString(), version: VERSION, request: e.request });
             trackerRef.current.beginRequest();
             sawUsage = false;
             requestOutputChars = 0;
           } else if (e.type === "thinking_delta" && e.text) {
-            // Reasoning channel (gpt-oss et al.) — stream into a dim 💭 bubble so
-            // you can see the model actually working through the problem. Buffered;
-            // flushStream creates/appends the bubble at ~30fps.
+            // Retain the full channel for on-demand viewing; the transcript
+            // renders only a disclosure label, including while streaming.
+            thinkingBuffer += e.text;
             pendingThinkRef.current += e.text;
             scheduleFlush();
           } else if (e.type === "text_delta" && e.text) {
@@ -1284,7 +1326,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
                 .map((m) => (m.id === `t-${rid}` ? { ...m, text: m.text + (r.ok ? ` ${ICON.ok}` : ` ${ICON.fail}`) } : m))
                 .concat([{ id: tid, role: "tool", text: previewToolResult(r.output), toolName: "result", ok: r.ok }]),
             );
-            appendEvent(sessionRef.current, { kind: "tool_result", id: rid, output: r.output, ok: r.ok, durationMs: r.durationMs, ts: new Date().toISOString() });
+            appendEvent(sessionRef.current, { kind: "tool_result", id: rid, output: r.output, ok: r.ok, durationMs: r.durationMs, metadata: r.metadata, ts: new Date().toISOString() });
           } else if (e.type === "usage" && e.usage) {
             if (e.usage.input || e.usage.output || e.usage.cacheRead || e.usage.cacheWrite) sawUsage = true;
             trackerRef.current.recordDelta(e.usage);
@@ -1355,6 +1397,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         setErrorLine(err instanceof Error ? err.message : String(err));
       }
     } finally {
+      persistThinking(); // also preserve partial reasoning after interruption/error
       if (!opts?.budget) executionBudget.dispose();
       if (flushTimerRef.current) { clearTimeout(flushTimerRef.current); flushTimerRef.current = null; }
       abortRef.current = null;
@@ -1457,8 +1500,8 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   async function runBang(line: string, opts?: { skipEcho?: boolean }): Promise<void> {
     const command = line.replace(/^!/, "").trim();
     if (!command) { setErrorLine(`Usage: !<command> — runs it in ${bashShellName()} and shows the output here.`); return; }
-    const bash = tools.find((t) => t.name === "Bash") as Tool<{ command: string }> | undefined;
-    if (!bash) { setErrorLine("The Bash tool isn't available in this session, so `!` can't run."); return; }
+    const bash = tools.find((t) => t.name === "Shell" || t.name === "Bash") as Tool<{ command: string }> | undefined;
+    if (!bash) { setErrorLine("The Shell tool isn't available in this session, so `!` can't run."); return; }
     if (!opts?.skipEcho) {
       setMessages((prev) => [...prev, { id: `bang-${Date.now()}`, role: "user", text: `! ${command}` }]);
       appendEvent(sessionRef.current, { kind: "user", text: `! ${command}`, ts: new Date().toISOString() });
@@ -1564,6 +1607,22 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: `Session cost: $${costUsd.toFixed(4)}  (${model} · ${config.provider})\nTokens: ${tot} total — in ${u.input}, out ${u.output}, cache ${u.cacheRead}r/${u.cacheWrite}w, thinking ${u.thinking}` }]);
         break;
       }
+      case "/permissions": {
+        const args = arg.trim().split(/\s+/).filter(Boolean);
+        try {
+          if (args.length && (args[0] !== "revoke" || args.length !== 2)) throw new Error("Use /permissions or /permissions revoke <tool|all>.");
+          if (args[0] === "revoke") {
+            const tool = args[1]!;
+            if (tool === "RepositoryTrust" || tool === "all") defaultRepositoryTrust.revoke(process.cwd());
+            if (tool !== "RepositoryTrust") permission.revoke(tool === "all" ? undefined : tool);
+          }
+          const grants = permission.listGrants();
+          const text = [`Project: ${permission.projectRoot}`, ...(args[0] === "revoke" ? [`Revoked ${args[1]} approvals.`] : []), ...grants.map((grant) => `${grant.tool}: ${grant.scope} [${grant.duration === "project" ? "saved project" : "session"}]`), ...defaultRepositoryTrust.list(process.cwd()), "Revoke with /permissions revoke <tool|all>. File/web scopes, the denylist and sandbox still apply."];
+          if (!grants.length) text.splice(1, 0, "No standing tool approvals.");
+          setMessages((prev) => [...prev, { id: `permissions-${Date.now()}`, role: "system", text: approvalPreviewText({ tool: "permissions", argsSummary: text.join("\n") }) }]);
+        } catch (error) { setErrorLine(error instanceof Error ? error.message : String(error)); }
+        break;
+      }
       case "/config": {
         const lines = [
           `provider     ${config.provider}`,
@@ -1638,6 +1697,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         break;
       }
       case "/branch": {
+        const { branch: gitBranch } = await import("./git-workflow");
         const r = gitBranch(process.cwd(), arg.trim() || undefined);
         if (r.ok) setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: r.text }]);
         else setErrorLine(r.text);
@@ -1646,18 +1706,21 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       case "/commit-push-pr": {
         if (!arg.trim()) { setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: "Usage: /commit-push-pr <title>" }]); break; }
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: "Committing, pushing, and opening a PR…" }]);
+        const { commitPushPr } = await import("./git-workflow");
         const r = commitPushPr(process.cwd(), arg.trim());
         if (r.ok) setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: r.text }]);
         else setErrorLine(r.text);
         break;
       }
       case "/issue": {
+        const { issue: ghIssue } = await import("./git-workflow");
         const r = ghIssue(process.cwd(), arg.trim() || undefined);
         if (r.ok) setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: r.text }]);
         else setErrorLine(r.text);
         break;
       }
       case "/pr-comments": {
+        const { prComments } = await import("./git-workflow");
         const r = prComments(process.cwd());
         if (r.ok) setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: r.text }]);
         else setErrorLine(r.text);
@@ -1810,6 +1873,15 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           if (abortRef.current === goalController) abortRef.current = null;
           goalActiveRef.current = false; setGoalActive(false);
         }
+        break;
+      }
+      case "/thinking": {
+        if (arg === "hide") { setThinkingView(null); break; }
+        if (!arg) { toggleThinking(); break; }
+        if (!/^[1-9]\d*$/.test(arg)) { setErrorLine("Usage: /thinking [n|hide] — 1 is the latest thinking block."); break; }
+        const target = selectThinking(messages, Number(arg));
+        if (!target) { setErrorLine("No thinking block at that number; 1 is the latest."); break; }
+        setThinkingView({ id: target.id, offset: 0 });
         break;
       }
       case "/expand": {
@@ -2294,7 +2366,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         }
         // No subcommand: show LIVE status (this session) + CONFIGURED servers +
         // how to add one without hand-editing files.
-        const live = (mcpStatusState ?? []).map((s) => s.ok ? `  ● ${s.name} — ${s.toolCount} tool(s)` : `  ✗ ${s.name} — ${s.error ?? "failed"}`);
+        const live = (mcpStatusState ?? []).map((s) => s.connecting ? `  … ${s.name} — connecting` : s.ok ? `  ● ${s.name} — ${s.toolCount} tool(s)` : `  ✗ ${s.name} — ${s.error ?? "failed"}`);
         const configured = Object.entries(listConfiguredMcp());
         const cfgLines = configured.map(([n, c]) => `  · ${n}: ${[c.command, ...(c.args ?? [])].join(" ")}${c.disabled ? "  (disabled)" : ""}`);
         const usage = [
@@ -2328,6 +2400,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         setBusy(true);
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: "Racing the ghost…" }]);
         try {
+          const { executeBench, formatBenchPlain } = await import("./bench");
           const run = await executeBench({});
           setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: formatBenchPlain(run) }]);
         } catch (err) {
@@ -2437,6 +2510,8 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
   }
 
   useInput((input2, key) => {
+    if (input2 || Object.values(key).some(Boolean)) setIntroReady(true);
+    if (key.escape) initialPromptRef.current = undefined;
     // Input diagnostics: FREECODE_PASTE_DEBUG=1 logs keypress metadata and UI
     // state to ~/.freecode/paste-debug.log. Input content is never logged.
     if (process.env.FREECODE_PASTE_DEBUG === "1") {
@@ -2567,6 +2642,18 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
         if (clean) setScanPicker({ ...sp, query: sp.query + clean, idx: 0 });
       }
       return; // swallow everything else while picking
+    }
+    // Approval prompts and pickers above own their input first. The thinking
+    // viewer consumes navigation without editing the draft or interrupting a run.
+    const thinkingAction = thinkingInput(input2, key, !!thinkingView);
+    if (thinkingAction) {
+      if (thinkingAction === "toggle") toggleThinking();
+      else if (thinkingAction === "close") setThinkingView(null);
+      else if (thinkingDetails) {
+        const delta = thinkingAction === "up" ? -1 : thinkingAction === "down" ? 1 : thinkingAction === "pageUp" ? -thinkingRows : thinkingRows;
+        setThinkingView((v) => v ? { ...v, offset: Math.max(0, Math.min(Math.max(0, thinkingDetails.total - thinkingRows), thinkingDetails.offset + delta)) } : v);
+      }
+      return;
     }
     // esc interrupts a running turn — and a running /goal (even during its verify
     // window, when `busy` is briefly false), stopping the loop like `/goal stop`.
@@ -2786,12 +2873,19 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       <Box flexDirection="row">
         <Box flexDirection="column" flexGrow={1} paddingX={1}>
           {(() => {
+            if (thinkingDetails && !pending) return (
+              <Box flexDirection="column" borderStyle="single" borderColor={theme.border} paddingX={1}>
+                <Text color={theme.dim}>{thinkingLabel(true)}</Text>
+                <Text color={theme.dim}>{thinkingDetails.text}</Text>
+                <Text dimColor>{thinkingDetails.offset + 1}–{thinkingDetails.end} / {thinkingDetails.total} · ↑/↓ PgUp/PgDn · Esc close</Text>
+              </Box>
+            );
             const live = messages.slice(settled).filter((m) => m.id);
             if (!busy) return live.map((m, i) => <MessageLine key={`${m.id}:${settled + i}`} m={m} theme={theme} />);
             // Fill a viewport-sized row budget from the BOTTOM (newest content),
             // clamping/dropping older live messages first. Reserve rows for the
             // spinner, owl, any approval box, and the input frame below.
-            const budget = Math.max(6, (process.stdout.rows ?? 24) - 12);
+            const budget = Math.max(6, (process.stdout.rows ?? 24) - 22);
             const width = process.stdout.columns ?? 80;
             let remaining = budget;
             let clippedAny = false;
@@ -2799,7 +2893,8 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             for (let i = live.length - 1; i >= 0; i--) {
               const m = live[i]!;
               if (remaining <= 0) { clippedAny = true; break; }
-              const c = clampToViewport(m.text ?? "", remaining, width);
+              // Hidden reasoning must not consume the answer's viewport budget.
+              const c = clampToViewport(thinkingDisplayText(m), remaining, width);
               if (c.clipped) clippedAny = true;
               remaining -= c.rows;
               out.unshift(<MessageLine key={`${m.id}:${settled + i}`} m={c.clipped ? { ...m, text: c.text } : m} theme={theme} />);
@@ -2812,6 +2907,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
               {reducedMotion ? ICON.bullet : SPINNER_FRAMES[tick % SPINNER_FRAMES.length]} Working… <Text dimColor>({Math.max(0, Math.floor((Date.now() - busyStartRef.current) / 1000))}s · esc to interrupt{queuedCount > 0 ? ` · ${queuedCount} queued` : ""}{speedText ? ` · ${ICON.bolt} ${speedText}` : ""})</Text>
             </Text>
           )}
+          {mcpStatusState.some(s => s.connecting) && <Text dimColor>{mcpSummary(mcpStatusState)} · connected tools join the next turn</Text>}
           {errorLine && <Text color={theme.hex.error}>! {errorLine}</Text>}
         </Box>
         {showTasks && (
@@ -2834,8 +2930,13 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
             <Text bold color={theme.hex.warning}>{pending.tool}</Text>
             <Text dimColor>?</Text>
           </Text>
+          {processStopSummary(pending) && <Text color={theme.hex.warning}>{processStopSummary(pending)}</Text>}
           <Text dimColor>{approvalPage?.text}</Text>
           <Text dimColor>Arguments {approvalPage ? `${approvalPage.offset + 1}-${approvalPage.end} of ${approvalPage.total} lines` : ""} · ↑/↓ or PgUp/PgDn to review all</Text>
+          {pending.tool !== "ProcessStop" && <Text dimColor>Project: {approvalPreviewText({ tool: "project", argsSummary: permission.projectRoot })}</Text>}
+          {approvalOptions(pending, permission.canGrantTool(pending)).lines.map((line) => <Text key={line}>{line}</Text>)}
+          {approvalOptions(pending, permission.canGrantTool(pending)).warning && <Text color={theme.hex.warning}>{approvalOptions(pending).warning}</Text>}
+          {pending.tool !== "ProcessStop" && <Text dimColor>Review/revoke later with /permissions.</Text>}
         </Box>
       ) : consultPicker && consultPicker.stage === "provider" ? (
         <Box flexDirection="column" borderStyle="round" borderColor={theme.user} paddingX={1} marginTop={1}>
@@ -3003,7 +3104,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
       )}
       <Box paddingX={1} flexDirection="row" justifyContent="space-between">
         {pending ? (
-          <Text dimColor>[y] allow once · [a] allow this resource/command · [n] deny (esc)</Text>
+          <Text dimColor>{pending.tool === "ProcessStop" ? "Y approve stop once · N deny · Esc stop task" : "Choose an approval scope above · Esc stop"}</Text>
         ) : busy ? (
           <Text dimColor>esc to interrupt</Text>
         ) : (

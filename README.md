@@ -152,7 +152,7 @@ freecode --print --prompt "..."             # headless one-shot
 freecode --resume <session-id>              # resume a session in REPL
 freecode --serve --port 50051               # experimental HTTP health placeholder (not gRPC)
 freecode --provider openai --model gpt-4o   # override provider
-freecode --permission-mode bypass           # skip all prompts
+freecode --permission-mode bypass           # skip ordinary prompts; ProcessStop still requires approval
 freecode --thinking                          # enable extended thinking / reasoning
 freecode --print --prompt "fix the tests" --max-cost-usd 2 --max-duration-ms 600000 --max-tool-calls 80 --max-provider-requests 30
 ```
@@ -165,9 +165,9 @@ freecode --print --prompt "fix the tests" --max-cost-usd 2 --max-duration-ms 600
 |---|---|
 | Models and sessions | `/model`, `/new`, `/resume`, `/rename`, `/context`, `/cost`, `/compact`, `/recover`, `/memory` |
 | Git and review | `/diff`, `/commit`, `/commit-push-pr`, `/branch`, `/issue`, `/pr-comments`, `/review`, `/security-review`, `/autofix-pr` |
-| Agents and learning | `/explore`, `/agents`, `/skills`, `/learn`, `/goal`, `/expand`, `/workflows`, `/ultraplan`, `/consult` (`/advisor`) |
+| Agents and learning | `/explore`, `/agents`, `/skills`, `/learn`, `/goal`, `/thinking`, `/expand`, `/workflows`, `/ultraplan`, `/consult` (`/advisor`) |
 | Extensions and jobs | `/plugins`, `/bg`, `/mcp` |
-| Configuration and checks | `/config`, `/doctor`, `/provider`, `/scan`, `/plan`, `/verify`, `/bench`, `/log` |
+| Configuration and checks | `/config`, `/doctor`, `/permissions`, `/provider`, `/scan`, `/plan`, `/verify`, `/bench`, `/log` |
 | Help and lifecycle | `/help`, `/about`, `/exit` (`/quit`) |
 
 ### Custom slash commands
@@ -186,7 +186,10 @@ Review $ARGUMENTS for correctness bugs and suggest fixes.
 
 ## Keyboard
 
-`Ctrl+C` exit · `Ctrl+U` clear input · `Ctrl+T` toggle tasks sidebar · `Enter` submit
+`Ctrl+C` exit · `Ctrl+U` clear input · `Ctrl+T` toggle tasks sidebar · `Ctrl+O` toggle model thinking · `Enter` submit
+
+In the unreleased source and local development build, model reasoning is collapsed by default as `▶ Thinking`. Press `Ctrl+O` to open or close the latest block, or use `/thinking 2` for the previous block (`1` is latest). Use ↑/↓ or Page Up/Page Down to read long blocks; Escape closes the viewer without interrupting the model. `/thinking hide` also closes it. These are keyboard disclosure controls in the terminal, not mouse-click targets. Full reasoning is retained in the redacted session log and restored by `/resume`; hiding it does not change model context or token usage. This applies to provider reasoning events, not prose included in an ordinary final answer.
+
 
 Type `/` to open a live command menu (filters as you type); `↑`/`↓` to select, `Tab` to complete. `↑`/`↓` otherwise recall input history.
 
@@ -202,9 +205,101 @@ Bash has a denylist for `rm -rf /`, fork bombs, sudo, `mkfs`, `dd if=`, piped sh
 
 - `manual` — prompt for tool calls unless an approval grant already allows the tool
 - `auto` — auto-approve scoped read tools only when their metadata says `safe`; web tools require confirmation unless a matching scoped grant exists
-- `bypass` — skip repository trust, tool approvals, and file/web scopes for trusted automation; provider credential endpoint trust still applies
+- `bypass` — skip repository trust, ordinary tool approvals, and file/web scopes for trusted automation; ProcessStop still requires one-time approval, known Shell stop commands remain blocked, and provider credential endpoint trust still applies
 
-Denials identify the complete arguments and working directory. Allow-always grants cover one file/search root, one WebFetch origin, or one exact shell/external/search call. Only resource-scoped read grants persist per project; legacy tool-wide grants are ignored. The approval panel contains the full validated arguments: use ↑/↓ or PgUp/PgDn to inspect all pages. Terminal controls and bidi overrides appear as escaped text.
+Denials identify the complete arguments and working directory. The approval panel contains the full validated arguments: use ↑/↓ or PgUp/PgDn to inspect all pages. Terminal controls and bidi overrides appear as escaped text.
+
+### Responsive startup (unreleased source)
+
+The terminal renders before configured MCP servers finish connecting. A live
+connecting/failed/ready status shows which integrations are available; built-in
+tools remain usable. Each turn keeps the tool list it started with. Newly connected
+MCP tools appear on the next turn, and `/mcp` shows live connection state. An initial
+`--prompt` waits for the initial MCP connections to complete or fail so it retains
+the complete startup tool list; Escape cancels that queued prompt. Exiting or
+removing a server during connection closes the pending process and prevents late
+tool registration. Slow or failed MCP servers can still delay an automatic initial
+prompt, but do not hide the terminal.
+
+The owl startup animation lasts 600 ms and settles immediately on keyboard input.
+`FREECODE_NO_ANIMATION=1` / `NO_ANIMATION=1` retain their reduced-motion behavior.
+The owl artwork is unchanged.
+
+The npm build uses lazy ESM chunks: help/version avoid loading React, Ink, schemas
+and optional tool dependencies. Git workflow/benchmark commands and file-search,
+diff and HTML-conversion libraries load when used. Keep `dist/cli.js`, `dist/main.js`
+and **all of `dist/chunks/`** together; npm installs the complete layout. Cold disk
+access and terminal dependency loading can still affect the first REPL launch.
+
+### Process termination and approval audit (unreleased source)
+
+Known process/service termination commands (`taskkill`, `Stop-Process`, `kill`,
+`pkill`, common aliases and direct termination-method calls) are rejected by Shell,
+including in bypass mode. Use the dedicated `ProcessStop` tool for an exact Windows
+PID. It inspects executable path, start time and PID, then shows a complete preview
+for a fresh **Y once / N deny** decision. Shell/resource/session/project grants and
+bypass cannot authorize this tool. A question about why an application stopped is
+not a request to stop it; the agent must not infer that intent.
+
+By default ProcessStop requests a graceful main-window close without descendants.
+`force:true` and `descendants:true` are explicit options shown before approval.
+After approval the process inventory is checked again, and the native executor
+holds process handles while checking executable/start-time identity before acting.
+A changed process or descendant inventory requires another approval. Only the
+previewed identities are targeted; newly created descendants are not included.
+Force termination may lose unsaved work; a close/termination request does not
+establish that the application exited. The harness and its immediate parent are
+protected. ProcessStop currently supports Windows host execution only and is
+unavailable in Docker; other platforms require manual process management.
+
+Session JSONL logs now include correlated `approval` requested/resolved events,
+complete serialized approval previews, the selected scope/lifetime, decision source
+(prompt, grant, auto-safe, bypass or policy denial), and cancellation/error results.
+They use the existing secret-redacting writer; failure to write a decision prevents
+authorization. Repository-trust prompts are recorded too. This is local evidence,
+not a signed or tamper-proof audit trail. Older sessions cannot reconstruct missing
+approvals retroactively.
+
+The Shell stop-command check is conservative defense in depth. It can reject
+literal text that resembles a stop command and cannot analyze arbitrary scripts,
+encoded code, external executables or MCP behavior. General host Shell approval
+still grants arbitrary code execution; use Docker for an OS containment boundary.
+Harness cleanup of its own timed-out/cancelled subprocesses remains automatic.
+
+### Shell identity, execution and logs (unreleased source)
+
+Current source advertises `Shell`, with its actual executable, execution OS and host/Docker boundary. Windows uses PowerShell (7 when installed); native Unix hosts and Docker use explicit POSIX `/bin/sh`. `Bash`, `powershell`, `terminal` and related older call names remain aliases. Legacy Bash hook matchers still fire for Shell; hook payloads and new named approvals use `Shell`. Earlier Bash grants are not silently widened into the new identity—review/approve Shell once with the desired lifetime.
+
+Windows guidance is required startup context: use `C:/path` or JSON-escaped `C:\\path`, never `/C:/path`; invoke a quoted executable with `& "C:/path/app.exe"`; run PowerShell bodies directly instead of nesting a double-quoted `powershell -Command`. Glob/Grep remain preferable for file searches. Targeted diagnostics reject obvious malformed drive paths, Unix `find` flags, standalone quoted executable strings and unsafe nested-variable expansion, with corrective guidance. These are conservative checks, not a full shell parser. Existing limited Unix translations remain visible: approval previews show original and effective commands plus the executable/boundary, results identify the shell, and complete effective commands are retained in redacted metadata. No automatic rewrite of JSON escaping or Windows drive paths is performed.
+
+Persistent GUI applications need `runInBackground:true`. A detected WPF/Windows Forms/WinExe `dotnet run` is refused in the foreground to avoid timeout-driven shutdown. Other foreground timeouts/cancellation explicitly report that process-tree termination was requested and may have closed the application. Background startup confirms only that the process remained alive at a startup check; it never establishes GUI readiness or task correctness. Inspect its log and verify the application separately.
+
+New background logs live under `~/.freecode/shell-logs/<canonical-project-hash>/`. FileRead can read only that project's harness log files through a validated descriptor; this does not widen ordinary read roots. Empty read roots still deny access, other projects are isolated, and link/hard-link log substitutions and file-tool writes are refused. This exception survives a harness restart for existing project-tagged log files. Earlier unscoped `bg-bash` files are not automatically attributed or granted access.
+
+Each provider attempt now logs a `request` event with the build version, provider/model, actual shell identity, planned input/output limits, tool names and system-prompt hash. The full system prompt, authorization headers and inherited environment values are not logged by this event. Tool results in REPL and headless logs include redacted execution metadata. Installing an updated CLI cannot replace an already-running process: restart freecode and resume the conversation to load these changes. The local development build is `0.1.18-dev.1+shell-contract`; npm remains 0.1.17.
+
+### Approval scopes (unreleased source)
+
+The locally validated development build is `0.1.18-dev.1+shell-contract`; restart freecode after installing it to load the new choices. This is not a published npm release.
+
+The published npm 0.1.17 uses resource/exact-command grants, which can prompt again for each different command or repository edit. Current source adds these explicit choices:
+
+| Key | Scope | Lifetime |
+| --- | --- | --- |
+| `Y` | This call only | Once |
+| `R` | This resource or exact command | Current session |
+| `S` | This named tool in this project | Current session |
+| `P` | This named tool in this project | Saved across restarts |
+| `A` (shown for read resources) | This file/search root | Saved across restarts |
+| `N` / Esc | Deny this call / stop the task | No new grant |
+
+Session grants last until this freecode process closes, including `/new` and model/provider switches; use `/permissions revoke` to clear them earlier. Waiting parallel calls recheck the preceding decision instead of displaying redundant prompts. Saved grants are user-owned in `~/.freecode/permissions.json`, bound to the canonical project root and tool name; aliases share that identity. Old bare tool-wide strings never migrate into broad consent. Narrow grants retain their earlier file/search-root/WebFetch-origin/exact-call meaning. `A` remains a compatible shortcut for narrow exact-call session grants but is no longer advertised as a broad or permanent shell approval.
+
+For Shell, `S`/`P` explicitly permit arbitrary commands launched in this project, including different commands after edits. This describes the approval's project identity, not OS confinement: approved host commands can access files and network outside the project. Configured Docker restrictions and the denylist still apply; changing subprocess/sandbox policy requires renewed Shell consent. File-tool grants retain path, sensitive-file and symlink checks; externally configured file roots require separate resource approvals. Web-origin restrictions also remain enforced. A grant for Agent dispatch never grants its subagent tools.
+
+Use `/permissions` to review tool grants and repository trust. `/permissions revoke Shell` removes this project's Shell session/saved grants; `/permissions revoke RepositoryTrust` clears repository trust; `/permissions revoke all` clears both. Revocation affects the current process and future launches; restart other already-running instances to clear their in-memory grants. Headless/background work may reuse explicitly saved project approvals, but cannot manufacture consent or create a new session approval. Failed persistence is reported instead of silently pretending an approval was saved.
+
+For a trusted project with many shell steps, choose `S` at the repository-trust prompt and `S` at the Shell prompt. That authorizes project contents and Shell calls for the session without switching all tools to bypass. ProcessStop always requires its own one-time approval. Choose `P` at each prompt to save both decisions across restarts; the preview states that this also trusts future project edits.
 
 File tools, attachments, and searches default to the current project roots. They resolve symlinks before access and block common credential/configuration files such as `.env`, private-key files, `.ssh`, and `.git`. Extra roots and sensitive-file access require user settings. Shell commands, lifecycle hooks, and external MCP tools run on the host by default and can access resources outside the file-tool scopes. The opt-in Docker sandbox below adds a subprocess isolation boundary.
 
@@ -232,11 +327,11 @@ Roots resolve relative to the active project; add an absolute path to authorize 
 
 ## Repository trust and execution approval
 
-Bash and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval; trusted unattended execution requires explicit `bypass`.
+Bash and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval. In current source they may reuse explicitly saved project approvals; otherwise required confirmation fails closed. Explicit `bypass` remains available for trusted unattended execution.
 
-The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered trust and exact-command grants. Contents and the canonical working directory are rechecked after approval, after asynchronous sandbox setup, and before dispatch; a change during review prevents execution.
+The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered snapshot trust and exact-command grants; explicit `S`/`P` project/tool choices include future edits. Contents and the canonical working directory are rechecked after approval, after asynchronous sandbox setup, and before dispatch; a change during review prevents execution.
 
-Allow-once trusts that content snapshot for the session. Allow-always stores its fingerprint in user `~/.freecode/repository-trust.json`; projects cannot declare themselves trusted. Shell command grants stay in memory and include the fingerprint. To revoke saved trust, remove the project's entry from that file and restart freecode. Invalid trust JSON is refused.
+In current source the trust prompt offers `Y` for this call, `R` for this snapshot/session, `A` to save this snapshot, `S` to trust the project including future edits for the session, and `P` to save that project trust. Snapshot choices remain fingerprint-bound; explicit project trust is root-bound. Trust alone never authorizes a command. User `~/.freecode/repository-trust.json` stores versioned snapshot/project decisions and accepts earlier fingerprint-only entries without broadening them; invalid trust JSON is refused. Revoke with `/permissions revoke RepositoryTrust` or `/permissions revoke all`.
 
 The inventory hashes nonignored project files, plus root `.freecode` contents and supported execution-control files (including package manifests/lockfiles between the command directory and project root, even in ignored directories). Incomplete inventories fail closed: regular snapshots are capped at 10,000 files / 64 MiB; additional control files at 1,000 files / 8 MiB. Control-file symlinks are rejected. Other ignored/generated/sensitive files, ordinary symlink targets, installed dependencies, files outside the root, and concurrent filesystem races are outside this identity. Trust is a review checkpoint, not a full attestation or filesystem sandbox.
 

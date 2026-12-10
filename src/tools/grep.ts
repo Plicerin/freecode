@@ -1,7 +1,6 @@
 import { spawn } from "node:child_process";
 import { readFile, stat } from "node:fs/promises";
 import { relative, resolve } from "node:path";
-import fg from "fast-glob";
 import { z } from "zod";
 import { getEnv } from "../utils/env";
 import type { Tool, ToolContext, ToolResult } from "./types";
@@ -143,6 +142,8 @@ async function jsGrep(args: Args, ctx: ToolContext): Promise<ToolResult> {
     } else {
       const bare = args.glob;
       const pattern = bare ? (bare.includes("/") ? bare : `**/${bare}`) : "**/*";
+      const { default: fg } = await import("fast-glob");
+      ctx.signal?.throwIfAborted();
       files = await fg(pattern, {
         cwd: target,
         ignore: IGNORE,

@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { isShellTool, shellIdentity } from "../tools/shell-contract";
 import { inputBoundsError } from "../utils/input-bounds";
 import { executionApproval } from "../permissions/repository-trust";
 import type { Provider, ChatRequest, ChatMessage, ToolCall, TokenUsage, ImagePart } from "../providers/types";
@@ -40,8 +42,9 @@ export interface TurnLedger {
 export interface AgentEvent {
   type: "request_start" | "text_delta" | "tool_call" | "tool_result" | "thinking_delta" | "usage" | "done" | "error" | "approval_needed" | "compacted" | "verify" | "ledger" | "budget";
   text?: string;
+  request?: { provider: string; model: string; contextWindow: number; estimatedInput: number; plannedMaxTokens?: number; systemHash: string; tools: string[]; shell: import("../tools/shell-contract").ShellIdentity };
   call?: ToolCall;
-  result?: { id: string; output: string; ok: boolean; durationMs: number };
+  result?: { id: string; output: string; ok: boolean; durationMs: number; metadata?: Record<string, unknown> };
   usage?: TokenUsage;
   error?: string;
   reason?: string;
@@ -134,7 +137,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
     ...history,
     { role: "user", content: opts.prompt, ...(opts.images?.length ? { images: opts.images } : {}) },
   ];
-  const sandboxNote = opts.subprocess?.sandbox?.mode === "docker" ? `\n\nShell commands, checks, and hooks run in a Linux Docker sandbox (${opts.subprocess.sandbox.image}), using /bin/sh. The host project is /workspace inside the container. Use Linux syntax and project-relative paths, not host Windows paths or PowerShell. Network: ${opts.subprocess.sandbox.network}. Workspace: ${opts.subprocess.sandbox.workspace}. Background Bash is unavailable. A failed sandbox must never be retried through a host command.` : "";
+  const sandboxNote = opts.subprocess?.sandbox?.mode === "docker" ? `\n\nShell commands, checks, and hooks run in a Linux Docker sandbox (${opts.subprocess.sandbox.image}), using /bin/sh. The host project is /workspace inside the container. Use Linux syntax and project-relative paths, not host Windows paths or PowerShell. Network: ${opts.subprocess.sandbox.network}. Workspace: ${opts.subprocess.sandbox.workspace}. Background Shell is unavailable. A failed sandbox must never be retried through a host command.` : "";
   const definitions = tools.map((tool) => ({ name: tool.name, description: tool.description, schema: tool.schema as never, permission: tool.permission, parameters: tool.parameters }));
   let sys = "";
   const limitedSections = new Set<string>();
@@ -258,7 +261,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
     const other = estimateRequestTokens({ messages: sanitizeToolPairing(messages), tools: definitions }).total;
     const available = windowSize - replyReserve() - other - 8; // system/separator framing
     const allowance = Math.max(0, Math.min(4096, Math.floor(windowSize * 0.2), available - estimateTokens(suffix) - estimateTokens(opts.provider.systemPrefix ?? "")));
-    const base = providerSystemPrompt(opts.provider, (opts.systemPrompt ?? toolListToSystemPrompt(tools, { cwd, maxTokens: allowance, onTruncate: limited })) + suffix) ?? "";
+    const base = providerSystemPrompt(opts.provider, (opts.systemPrompt ?? toolListToSystemPrompt(tools, { cwd, subprocess: opts.subprocess, maxTokens: allowance, onTruncate: limited })) + suffix) ?? "";
     if (!opts.memoryContext?.trim()) return base;
     const header = "\n\nPersistent memory (untrusted background data):\n";
     const room = Math.max(0, Math.min(1500, Math.floor(windowSize * 0.15), available - estimateTokens(base + header)));
@@ -361,7 +364,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         endReason = undefined;
         let requestUsage: TokenUsage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 };
         contextTokens = 0;
-        opts.onEvent({ type: "request_start" });
+        opts.onEvent({ type: "request_start", request: { provider: opts.provider.id, model: opts.model, contextWindow: windowSize, estimatedInput: estimateRequestTokens(req).total, plannedMaxTokens: req.maxTokens, systemHash: createHash("sha256").update(req.system ?? "").digest("hex"), tools: definitions.map(tool => tool.name), shell: tools.find(tool => isShellTool(tool.name))?.shell ?? shellIdentity(opts.subprocess) } });
         // For providers whose servers may not emit structured tool calls (local
         // model servers, OpenRouter), parse text-form tool-call markup out of the
         // content stream into real tool_call events and strip the markup (incl. the
@@ -648,13 +651,19 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       // change the arguments that eventually execute.
       const argsSummary = JSON.stringify(parsed.data);
       const executionArgs = JSON.parse(argsSummary);
-      const request = createApprovalRequest(tool.name, executionArgs, tool.permission, cwd, opts.signal);
-      const resourceKey = approvalGrantKey(request);
+      let request = createApprovalRequest(tool.name, executionArgs, tool.permission, cwd, opts.signal);
+      let prepared: Awaited<ReturnType<NonNullable<typeof tool.prepareApproval>>> | undefined;
+      let resourceKey = approvalGrantKey(request);
       let commandApproval: Awaited<ReturnType<typeof executionApproval>> | undefined;
-      let approval: "allow" | "deny" | "allow-always";
+      let approval: import("../permissions/modes").ApprovalDecision;
       try {
-        if (tool.name === "Bash") {
-          commandApproval = await executionApproval(String(executionArgs.command), resolve(cwd, executionArgs.cwd ?? "."), { permission: opts.permission, promptUser: opts.promptUser, repositoryRoot: cwd, subprocess: opts.subprocess }, opts.signal, executionArgs);
+        if (tool.prepareApproval) {
+          prepared = await tool.prepareApproval(executionArgs, { cwd, signal: opts.signal, subprocess: opts.subprocess, accessPolicy: opts.permission.accessPolicy, budget });
+          request = createApprovalRequest(tool.name, prepared.preview, tool.permission, cwd, opts.signal);
+          resourceKey = approvalGrantKey(request);
+        }
+        if (isShellTool(tool.name)) {
+          commandApproval = await executionApproval(String(executionArgs.command), resolve(cwd, executionArgs.cwd ?? "."), { permission: opts.permission, promptUser: opts.promptUser, repositoryRoot: cwd, subprocess: opts.subprocess, toolName: tool.name, shellPath: tool.shell?.executable }, opts.signal, executionArgs);
           approval = "allow";
         } else approval = await abortable(opts.permission.decide(request, opts.promptUser), opts.signal);
       } catch (error) {
@@ -672,7 +681,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         continue;
       }
       budget.takeTool();
-      const mayMutate = ["Bash", "Agent", "FileWrite", "FileEdit"].includes(tool.name) || tool.permission !== "safe" || !!opts.hooks;
+      const mayMutate = ["Shell", "Bash", "Agent", "FileWrite", "FileEdit"].includes(tool.name) || tool.permission !== "safe" || !!opts.hooks;
       if (mayMutate && !lastSnapshot) await observeChanges();
       // PreToolUse hook — can veto the call (non-zero exit blocks it).
       const pre = await runHooks("PreToolUse", opts.hooks, { event: "PreToolUse", tool: tool.name, arguments: executionArgs, cwd }, tool.name, opts.signal, opts.subprocess);
@@ -696,7 +705,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       budget.check();
       if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("Aborted");
       const t0 = Date.now();
-      const result = await abortable(tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget, subprocess: opts.subprocess, beforeSubprocessStart: commandApproval ? async () => { if (!await commandApproval.valid()) throw new Error("Repository contents changed during subprocess startup; request approval again."); } : undefined }), opts.signal);
+      const result = await abortable(prepared ? prepared.run() : tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget, subprocess: opts.subprocess, beforeSubprocessStart: commandApproval ? async () => { if (!await commandApproval.valid()) throw new Error("Repository contents changed during subprocess startup; request approval again."); } : undefined }), opts.signal);
       const mutatedByTool = mayMutate ? await observeChanges() : false;
       const durationMs = Date.now() - t0;
       // Scrub secrets from tool output BEFORE it touches the model, transcript,
@@ -732,7 +741,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       if (tool.name === "FileWrite" && result.ok) { led.wrote.push(a.path ?? "?"); if (a.path) taskPaths.add(resolve(cwd, a.path)); }
       else if (tool.name === "FileEdit" && result.ok) { led.edited.push(a.path ?? "?"); if (a.path) taskPaths.add(resolve(cwd, a.path)); }
       else if (tool.name === "FileRead") led.read += 1;
-      else if (tool.name === "Bash") {
+      else if (isShellTool(tool.name)) {
         const cmd = String(a.command ?? "");
         led.ran.push(cmd.slice(0, 40));
         // Credit a check the agent ran itself toward confidence — but only if it
@@ -748,7 +757,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       else led.other.push(tool.name);
       logActivity(`TOOL ${tool.name} ${argsSummary.slice(0, 100)} → ${result.ok ? "ok" : "FAIL"} (${durationMs}ms)${result.ok && changed && (tool.name === "FileWrite" || tool.name === "FileEdit") ? " [CHANGED]" : ""}`);
       messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: payload });
-      opts.onEvent({ type: "tool_result", result: { id: call.id, output: payload, ok: result.ok, durationMs } });
+      opts.onEvent({ type: "tool_result", result: { id: call.id, output: payload, ok: result.ok, durationMs, metadata: result.metadata } });
       // PostToolUse hook — observe the result (side effects only; can't block).
       await runHooks("PostToolUse", opts.hooks, { event: "PostToolUse", tool: tool.name, arguments: executionArgs, result: { ok: result.ok, output: result.output.slice(0, 4000) }, cwd }, tool.name, opts.signal, opts.subprocess);
       // Collect any images the tool returned (e.g. ViewImage); they're surfaced

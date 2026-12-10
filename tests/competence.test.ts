@@ -97,13 +97,13 @@ describe("CLI 101 — search", () => {
 
 describe("CLI 101 — shell", () => {
   test("runs a command and captures output", async () => {
-    const r = await tool("Bash").run({ command: "echo hi-from-101" } as never, ctx(process.cwd()));
+    const r = await tool("Shell").run({ command: "echo hi-from-101" } as never, ctx(process.cwd()));
     expect(r.ok).toBe(true);
     expect(r.output).toMatch(/hi-from-101/);
   });
 
   test("propagates a non-zero exit as failure", async () => {
-    const r = await tool("Bash").run({ command: "exit 5" } as never, ctx(process.cwd()));
+    const r = await tool("Shell").run({ command: "exit 5" } as never, ctx(process.cwd()));
     expect(r.ok).toBe(false);
   });
 });

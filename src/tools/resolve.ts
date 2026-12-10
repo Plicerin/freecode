@@ -13,8 +13,8 @@ const ALIASES: Record<string, string> = {
   read: "FileRead", readfile: "FileRead", viewfile: "FileRead", catfile: "FileRead", openfile: "FileRead", cat: "FileRead",
   edit: "FileEdit", editfile: "FileEdit", strreplace: "FileEdit", strreplaceeditor: "FileEdit",
   strreplacebasededittool: "FileEdit", applypatch: "FileEdit", replaceinfile: "FileEdit", patchfile: "FileEdit",
-  shell: "Bash", terminal: "Bash", runcommand: "Bash", executecommand: "Bash", runshell: "Bash",
-  powershell: "Bash", runbash: "Bash", executebash: "Bash",
+  bash: "Shell", shell: "Shell", terminal: "Shell", runcommand: "Shell", executecommand: "Shell", runshell: "Shell",
+  powershell: "Shell", runbash: "Shell", executebash: "Shell",
   findfiles: "Glob", globfilesearch: "Glob", filesearch: "Glob", listfiles: "Glob",
   grepsearch: "Grep", searchtext: "Grep", ripgrep: "Grep", searchcode: "Grep", searchfiles: "Grep",
   fetchurl: "WebFetch", webfetch: "WebFetch", fetchwebpage: "WebFetch", browseurl: "WebFetch",
@@ -35,5 +35,5 @@ export function resolveTool(tools: Tool[], name: string): Tool | undefined {
   const ci = tools.find((t) => t.name.toLowerCase() === lower);
   if (ci) return ci;
   const canonical = ALIASES[norm(name)];
-  return canonical ? tools.find((t) => t.name === canonical) : undefined;
+  return canonical ? tools.find((t) => t.name === canonical) ?? (canonical === "Shell" ? tools.find((t) => t.name === "Bash") : undefined) : undefined;
 }

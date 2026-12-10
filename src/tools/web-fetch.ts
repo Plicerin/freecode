@@ -1,4 +1,3 @@
-import TurndownService from "turndown";
 import { z } from "zod";
 import { lookup } from "node:dns/promises";
 import { request as httpRequest } from "node:http";
@@ -121,7 +120,7 @@ const ArgsSchema = z.object({
   maxBytes: z.number().int().positive().max(5_000_000).describe("Cap on bytes fetched before truncating (avoids blowing the context window on huge pages).").optional(),
 });
 
-const td = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" });
+
 
 // Content-types WebFetch can meaningfully turn into text. Anything else (wasm,
 // octet-stream, images, archives, fonts, pdf, audio/video) is binary — decoding
@@ -348,7 +347,9 @@ export function createWebFetchTool(dependencies: WebFetchDependencies = {}): Too
         if (!isHtml) {
           return { ok: true, output: boundary + raw, metadata: { contentType: ct, bytes: body.bytes, truncated: body.truncated } };
         }
-        const markdown = td.turndown(raw);
+        const { default: TurndownService } = await import("turndown");
+        watch.signal.throwIfAborted();
+        const markdown = new TurndownService({ headingStyle: "atx", codeBlockStyle: "fenced" }).turndown(raw);
         return { ok: true, output: boundary + markdown, metadata: { contentType: ct, bytes: body.bytes, truncated: body.truncated } };
       } catch (err) {
         return { ok: false, output: "", error: watch.timedOut() ? `Fetch timed out after ${timeoutMs}ms` : `Could not read response: ${String(err)}` };

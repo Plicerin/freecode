@@ -29,12 +29,16 @@ export interface ToolResult {
 }
 
 export interface Tool<TArgs = unknown> {
+  /** Actual execution identity for the built-in Shell; not a model-supplied label. */
+  shell?: import("./shell-contract").ShellIdentity;
   name: string;
   description: string;
   schema: z.ZodType<TArgs>;
   permission: "safe" | "confirm" | "danger";
   /** Raw JSON Schema for params; set by MCP tools whose schema isn't Zod-derived. */
   parameters?: Record<string, unknown>;
+  /** Trusted preparation supplies an immutable approval preview and one-shot runner. */
+  prepareApproval?(args: TArgs, ctx: ToolContext): Promise<{ preview: unknown; run(): Promise<ToolResult> }>;
   run(args: TArgs, ctx: ToolContext): Promise<ToolResult>;
   /** Optional: when the model calls this tool with args that FAIL schema
    *  validation, return a pointed, instructive hint (appended to the generic

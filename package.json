@@ -65,7 +65,8 @@
   },
   "files": [
     "dist/cli.js",
-    "dist/main.js"
+    "dist/main.js",
+    "dist/chunks/"
   ],
   "overrides": {
     "shell-quote": "^1.12.0"

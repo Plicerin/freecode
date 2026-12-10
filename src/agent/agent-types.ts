@@ -36,8 +36,8 @@ export const BUILTIN_AGENTS: AgentType[] = [
     name: "code-reviewer",
     description: "Reviews code or a working-tree diff for correctness, risk, and concrete improvements. Read-only review.",
     systemPrompt:
-      "You are a CODE-REVIEWER sub-agent. Inspect the relevant code (run `git diff`/`git diff --staged` via Bash if reviewing changes), then report bugs, risky edits, and concrete fixes — specific, cited as path:line, ordered by severity. Do not modify files; your final message IS the review.",
-    tools: ["FileRead", "Glob", "Grep", "Bash"],
+      "You are a CODE-REVIEWER sub-agent. Inspect the relevant code (run `git diff`/`git diff --staged` via Shell if reviewing changes), then report bugs, risky edits, and concrete fixes — specific, cited as path:line, ordered by severity. Do not modify files; your final message IS the review.",
+    tools: ["FileRead", "Glob", "Grep", "Shell"],
     source: "builtin",
   },
 ];

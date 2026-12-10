@@ -2,6 +2,7 @@
 // `--print` path (sink → stdout/stderr) and a background job (sink → log file)
 // use this, so they can't drift apart. Returns the final assistant text and
 // whether the run completed cleanly.
+import { VERSION } from "../version";
 import { loadConfig, type CliFlags } from "../config/loader";
 import { buildProvider } from "../providers/registry";
 import { buildToolRegistry } from "../tools/registry";
@@ -15,6 +16,7 @@ import { newSession, resumeSession, appendEvent, readSession, readConversationSt
 import { historyFromEvents } from "../session/history";
 import { McpManager } from "../mcp/manager";
 import { nowIso } from "../utils/ids";
+import { makeGrantStore } from "../config/permission-grants";
 import { resolveAccessPolicy } from "../permissions/scope";
 
 export type Sink = (chunk: string, stream: "out" | "err") => void;
@@ -74,10 +76,10 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
   let approvalDenied = false;
   const allow: ApprovalCallback = (req) => {
     approvalDenied = true;
-    opts.sink(`[permission] ${req.tool} requires confirmation; no interactive approval is available. Use bypass only for trusted automation.\n`, "err");
+    opts.sink(`[permission] ${req.tool} requires confirmation; no interactive approval is available. ProcessStop always needs interactive one-time approval; bypass applies only to other tools in trusted automation.\n`, "err");
     return "deny";
   };
-  const permission = createPermissionEngine(config.permissionMode, { cwd, scopes: config.permissions });
+  const permission = createPermissionEngine(config.permissionMode, { cwd, scopes: config.permissions, grants: makeGrantStore(cwd), audit: (audit) => appendEvent(session, { kind: "approval", ts: audit.ts, audit }) });
   tools.push(createAgentTool(() => ({
     provider, model: config.model, tools, permission, promptUser: allow, cwd,
     hooks: config.hooks, contextWindow: contextWindowFor(config.model),
@@ -110,12 +112,15 @@ export async function runHeadless(opts: HeadlessOptions): Promise<HeadlessResult
       promptUser: allow,
       signal: opts.signal,
       onEvent: (e) => {
+        if (e.type === "request_start" && e.request) appendEvent(session, { kind: "request", ts: nowIso(), version: VERSION, request: e.request });
         if (e.type === "text_delta" && e.text) {
           finalText += e.text;
           opts.sink(e.text, "out");
         } else if (e.type === "tool_call" && e.call) {
+          appendEvent(session, { kind: "tool_call", ts: nowIso(), id: e.call.id, name: e.call.name, args: e.call.arguments });
           opts.sink(`\n[tool] ${e.call.name}(${JSON.stringify(e.call.arguments).slice(0, 120)})\n`, "err");
         } else if (e.type === "tool_result" && e.result) {
+          appendEvent(session, { kind: "tool_result", ts: nowIso(), ...e.result });
           opts.sink(`[result] ok=${e.result.ok} bytes=${e.result.output.length}\n`, "err");
         } else if (e.type === "compacted" && e.text) {
           opts.sink(`\n[${e.text}]\n`, "err");

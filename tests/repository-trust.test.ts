@@ -28,7 +28,7 @@ describe("repository trust and verification approvals", () => {
     const security: ExecutionSecurity = { permission: createPermissionEngine("auto", { cwd: f.cwd }), trust: f.trust, promptUser: (request) => { requests.push(request); return "allow"; } };
     const result = await runVerify(resolveVerify(f.cwd), f.cwd, undefined, undefined, security);
     expect(result.ok).toBe(true); expect(existsSync(join(f.cwd, "executed"))).toBe(true);
-    expect(requests.map((request) => request.tool)).toEqual(["RepositoryTrust", "Bash"]);
+    expect(requests.map((request) => request.tool)).toEqual(["RepositoryTrust", "Shell"]);
     expect(requests[1]!.argsSummary).toContain("writeFileSync");
     expect(requests[1]!.argsSummary).toContain("fingerprint");
   }, 30000);
@@ -54,7 +54,7 @@ describe("repository trust and verification approvals", () => {
     await runVerify(plan, f.cwd, undefined, undefined, { permission: createPermissionEngine("manual"), trust: f.trust, promptUser: () => "allow-always" });
     const seen: string[] = [];
     const result = await runVerify(plan, f.cwd, undefined, undefined, { permission: createPermissionEngine("manual"), trust: new RepositoryTrust(file), promptUser: (request) => { seen.push(request.tool); return "allow"; } });
-    expect(result.ok).toBe(true); expect(seen).toEqual(["Bash"]);
+    expect(result.ok).toBe(true); expect(seen).toEqual(["Shell"]);
   }, 30000);
 
   test("script changes invalidate both repository trust and remembered command approval", async () => {
@@ -64,12 +64,12 @@ describe("repository trust and verification approvals", () => {
     expect((await runVerify(plan, f.cwd, undefined, undefined, security)).ok).toBe(true);
     writeFileSync(join(f.cwd, "package.json"), '{"scripts":{"typecheck":"echo changed"}}');
     expect((await runVerify(plan, f.cwd, undefined, undefined, security)).ok).toBe(true);
-    expect(seen).toEqual(["RepositoryTrust", "Bash", "RepositoryTrust", "Bash"]);
+    expect(seen).toEqual(["RepositoryTrust", "Shell", "RepositoryTrust", "Shell"]);
   }, 30000);
 
   test("content edited during approval is not executed", async () => {
     const f = fixture();
-    const result = await runVerify(resolveVerify(f.cwd), f.cwd, undefined, undefined, { permission: createPermissionEngine("manual"), trust: f.trust, promptUser: (request) => { if (request.tool === "Bash") writeFileSync(join(f.cwd, "package.json"), '{"scripts":{"typecheck":"echo switched"}}'); return "allow"; } });
+    const result = await runVerify(resolveVerify(f.cwd), f.cwd, undefined, undefined, { permission: createPermissionEngine("manual"), trust: f.trust, promptUser: (request) => { if (request.tool === "Shell") writeFileSync(join(f.cwd, "package.json"), '{"scripts":{"typecheck":"echo switched"}}'); return "allow"; } });
     expect(result.ok).toBe(false); expect(result.ranCommands).toEqual([]);
     expect(result.output).toContain("changed during approval"); expect(existsSync(join(f.cwd, "executed"))).toBe(false);
   });

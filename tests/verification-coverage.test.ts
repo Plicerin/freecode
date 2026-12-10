@@ -141,7 +141,7 @@ describe("actual mutations drive the automatic gate", () => {
       promptUser: (req) => { prompts.push(req.tool); return req.tool === "RepositoryTrust" || JSON.parse(req.argsSummary).command === "edit" ? "allow" : "deny"; },
       verifyPlan: { commands: [check], source: "config", coverage: ["src/**"] },
     });
-    expect(prompts.filter((name) => name === "Bash")).toHaveLength(2);
+    expect(prompts.filter((name) => name === "Bash" || name === "Shell")).toHaveLength(2);
     expect(() => readFileSync(join(cwd, "check-executed"))).toThrow();
     expect(events.some((event) => event.type === "verify" && event.text?.startsWith("✓ Verified"))).toBe(false);
     expect(ledger?.verified).toEqual([]);
