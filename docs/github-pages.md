@@ -65,3 +65,12 @@ The published npm release is built from `350a6a1` and tagged `v0.1.16`. It adds 
 The website installs 0.1.16 from npm and keeps source/mock options. The security copy names repository trust and separate verification approval, explicitly describes Docker as opt-in, requires a cached pinned Linux image, and states that the whole mounted project is accessible. It promises project-only host mounts and network denial by default, not confinement of the entire agent, a native Windows sandbox, a network-domain allowlist, or perfect isolation. Bypass still skips trust/tool approvals and file/web scopes; it does not disable a configured Docker sandbox.
 
 Preview checks at 1440px desktop and 390px mobile found no horizontal overflow or clipped security/install copy. All installation tabs selected the correct panel and version, and local anchor targets resolved. The content security policy and assets are unchanged. Deployment and live-site checks follow npm publication so the install instructions point to an available package.
+
+
+## v0.1.17 release reconciliation — 2026-12-09
+
+The npm artifact is built from `a2ccb58`, tagged `v0.1.17`, with SHA-1 `9b7e04cce7c9d37c734bdbfbd8841cd7ff55e0a3`. Registry integrity matches the tested tarball. Release CI passed tests/typecheck/audit, Node 20/22 clean-package checks and live Docker containment/cleanup. Local validation passed 1,108 tests (nine opt-in Docker skips), typecheck, Node build and clean tarball/registry startup/mock/budget smoke checks; production audits found zero vulnerabilities.
+
+The website installs 0.1.17 and describes compact startup instructions, optional context budgets, cached-token usage tracking, Ollama metadata checks, isolated local recall caches and strict summary completion. Required overhead may still exceed small windows, missing capabilities remain unknown, cached text is plaintext, Honcho health does not establish derived recall, and bounded summary input/separate trimming may discard history. Terminal owl improvements are included in the release; the website terminal remains an illustration.
+
+Pre-deploy preview checks at 1440px and 390px found no horizontal overflow. All three installation tabs selected the expected version/commands; local anchor targets resolved. Reviewed desktop/mobile screenshots include the six toolkit cards. Only HTML copy changed; CSS, scripts, CSP and assets are unchanged. Deploy after npm latest and the exact artifact are confirmed, then verify live HTML and asset responses.

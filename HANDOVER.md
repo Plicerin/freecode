@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `f4c0d89` plus the unreleased memory-cache, streaming-usage and compaction fixes · **Published package:** `0.1.16`
+**Reviewed:** 2026-12-09 · **Branch:** `main` · **Source baseline:** `a2ccb58` (v0.1.17) · **Published package:** `0.1.17`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -39,7 +39,7 @@ Version 0.1.16 was published from release commit `350a6a1` (tag `v0.1.16`). [Rel
 
 Source runs load the current checkout on the next invocation. The npm package runs the Node bundles in `dist/`; `bun run build:exe` produces a standalone binary. Changes to source require rebuilding those artifacts before using them.
 
-## Context budgets and model support (unreleased)
+## Context budgets and model support — v0.1.17
 
 The current source replaces the long startup instructions and duplicated tool descriptions with a compact required core. Optional environment/project/skill context is budgeted and reports shortening; recalled memory has a separate bounded share. Required custom/mode/sandbox instructions and complete tool schemas remain intact. Oversized infrastructure gets an actionable startup-overhead error instead of blaming a greeting or suggesting `/new` will fix it.
 
@@ -47,13 +47,13 @@ The current source replaces the long startup instructions and duplicated tool de
 
 The selected Ollama model is checked through `/api/show` and `/api/ps` before agent generation. Known text/tool/vision incompatibility is explicit; unknown metadata is not guessed from names. Loaded context overrides an optimistic configured window. Metadata requests reject redirects, have a two-second deadline and honor task cancellation; capability forwarding survives both rate limiting and shared execution budgets. Other providers retain server-error handling, including actionable unsupported-tool errors. More provider-specific metadata support and cold-model context discovery remain open.
 
-`request-context.test.ts` adds regressions for compact core safety, optional context limits, large MCP and Zod schemas, greeting/input/history overflow diagnoses, reply caps, first-turn context recovery, summary fitting, wrapper forwarding, metadata failures/cancellation and unsupported tool/vision models. Existing prompt safety and cancellation tests remain enforced. These source changes require rebuilding local bundles and a future npm release before global installs receive them.
+`request-context.test.ts` adds regressions for compact core safety, optional context limits, large MCP and Zod schemas, greeting/input/history overflow diagnoses, reply caps, first-turn context recovery, summary fitting, wrapper forwarding, metadata failures/cancellation and unsupported tool/vision models. Existing prompt safety and cancellation tests remain enforced. These changes are included in npm 0.1.17; source users must rebuild local bundles, and global installs must upgrade to receive them.
 
 Honcho connectivity and storage/readback do not establish derived cross-session recall. A meaningful live memory test must wait for derivation (short exchanges may wait for token batching), restart the reader without its local cache and verify the recalled fact. Deriver/model failures can leave a healthy API with no derived memory; inspect its processing logs before claiming recall works.
 
 Context update validation on Windows, 2026-12-09: `bun test --timeout 30000` passed **1,065 tests**, skipped **9** live Docker tests (Docker unavailable locally), and failed **0**, across **148 files**. `bun run typecheck`, `npm run build`, and `node scripts/smoke-package.mjs` passed on Node 22.23.1. A live Ollama metadata check rejected a completion-only model before generation (zero generation requests). The built-in core measured about 646 estimated tokens; optional context and schemas add to the complete request. The Windows sandbox deadline fixture now waits for executable-handle release during cleanup while retaining its strict timeout assertions. No live coding-quality claim follows from these checks.
 
-## Memory cache, streaming usage and compaction — unreleased source
+## Memory cache, streaming usage and compaction — v0.1.17
 
 Local fallback cache keys now hash the normalized backend endpoint (protocol/host/port/base path), workspace, human peer, project and API-key identity. Matching identities can reuse last-known-good recall across restarts; endpoint, peer, project, workspace and credential changes cannot reuse that entry. Legacy workspace/project-only entries fail closed and are removed on the next successful write. The cache is plaintext and has no new retention or encryption policy. Remote project assistant peers remain shared as before.
 
@@ -63,7 +63,7 @@ Summary sizing includes the provider prefix before estimating space. Summary req
 
 Regressions in `memory-cache.test.ts` exercise actual temporary disk caches with fresh store instances and mocked backend failures; `streaming-compaction.test.ts` exercises split Anthropic SSE usage, consecutive tool turns, cached OpenAI/Gemini usage, prefixed budgeted summaries and incomplete provider streams. No live Honcho derivation or billable model request is part of these tests. Honcho API health still does not establish derivation; the observed deriver credit exhaustion needs a deployment/billing fix. Durable failed-write retries remain open.
 
-Validation on Windows, 2026-12-09: `bun test --timeout 30000` passed **1,108**, skipped **9** live Docker tests (Docker unavailable locally), and failed **0**, across **149 files** (1,117 tests total). `bun run typecheck` passed. `npm run build` and `node scripts/smoke-package.mjs` passed on Node 22.23.1, including startup, flags, mock execution and budget exit status. These fixes remain unreleased source changes.
+Validation on Windows, 2026-12-09: `bun test --timeout 30000` passed **1,108**, skipped **9** live Docker tests (Docker unavailable locally), and failed **0**, across **149 files** (1,117 tests total). `bun run typecheck` passed. `npm run build` and `node scripts/smoke-package.mjs` passed on Node 22.23.1, including startup, flags, mock execution and budget exit status. These fixes are included in npm 0.1.17.
 
 ## Security update
 
@@ -97,9 +97,15 @@ This is subprocess isolation, not isolation of the host agent or its built-in fi
 
 `docker-sandbox.test.ts` adds 18 policy/failure/lifecycle regressions. `docker-sandbox.integration.test.ts` adds 9 real containment tests for host-file/rootfs denial, network denial, kernel/resource controls, read-only workspaces, checks/hooks, detached descendants, MCP and host IPC. A dedicated Ubuntu Docker CI job enables them explicitly and fails when prerequisites are missing. Live integration tests were skipped locally because Docker is not installed; all nine passed in Ubuntu CI, including the final authorization guard and detached-descendant cleanup.
 
+## v0.1.17 release — 2026-12-09
+
+Published from `a2ccb58`, tagged `v0.1.17`. This packages all changes since 0.1.16: improved terminal owl rendering, compact startup context and complete request estimates, clearer overflow errors and Ollama capability checks, plus the isolated local cache, streaming-usage and compaction fixes above. [Release CI](https://github.com/Plicerin/freecode/actions/runs/48458513420) passed tests/typecheck/audit, Node 20/22 package checks and live Docker containment/cleanup. Local validation passed 1,108 tests with nine Docker tests skipped.
+
+The published registry artifact matches the locally tested tarball exactly (SHA-1 `9b7e04cce7c9d37c734bdbfbd8841cd7ff55e0a3`). Clean tarball and registry installs passed Node 22.23.1 startup/mock/budget smoke checks and production audits. npm latest is 0.1.17. The website install commands and feature/limit descriptions now match this release; no live model-quality or Honcho derivation claim follows from release validation.
+
 ## Runtime and packaging
 
-The npm CLI requires Node.js 20 or newer, matching Ink 6. Package metadata, the Node build target, startup shim, and installers enforce the same minimum. Version 0.1.16 includes endpoint trust, scoped permissions, verification coverage, shared execution budgets, dependency fixes, repository/verification execution approval, and opt-in Docker sandboxing. Provider/model compatibility and billing estimates retain the limits documented in the README.
+The npm CLI requires Node.js 20 or newer, matching Ink 6. Package metadata, the Node build target, startup shim, and installers enforce the same minimum. Version 0.1.17 includes endpoint trust, scoped permissions, verification coverage, shared execution budgets, dependency fixes, repository/verification execution approval and opt-in Docker sandboxing, plus the context, memory, usage, compaction and terminal rendering updates above. Provider/model compatibility and billing estimates retain the limits documented in the README.
 
 ## Current behavior
 
