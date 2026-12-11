@@ -191,6 +191,7 @@ h1 {
   color:#9ca492
 }
 .hero-terminal {
+  margin:0;
   padding-top:42px;
   min-width:0
 }
@@ -199,136 +200,40 @@ h1 {
   color:#d2dcc8;
   box-shadow:12px 14px 0 #dfe4d5;
   border:1px solid var(--ink);
-  font-size:11px;
-  line-height:1.8;
   transform:rotate(-1deg)
 }
-.terminal-bar {
-  height:43px;
-  background:#223026;
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  padding:0 17px;
-  color:#b5bfad;
-  font-size:9px;
-  border-bottom:1px solid #3b493b
-}
-.terminal-dots {
-  display:flex;
-  gap:5px
-}
-.terminal-dots i {
-  width:6px;
-  height:6px;
-  background:#7b8e70;
-  border-radius:50%
-}
-.terminal-shell {
-  color:#a7b19e
-}
-.terminal-content {
-  padding:28px 26px 23px
-}
-.terminal-command {
-  margin-bottom:26px;
-  color:#ebf1e4
-}
-.terminal-command>span,.terminal-prompt>span,.terminal-input>span:first-child {
-  color:var(--lime);
-  margin-right:10px
-}
-.terminal-welcome {
-  display:flex;
-  align-items:center;
-  gap:14px;
-  margin:0 0 30px
-}
-.ascii-owl {
-  color:var(--lime);
-  font-size:28px;
-  line-height:1
-}
-.terminal-welcome strong {
-  font-size:17px;
-  color:#f0f4e8;
-  font-weight:600
-}
-.terminal-welcome div>span {
+.terminal-capture {
   display:block;
-  font-size:9px;
-  color:#b1bfa6
+  overflow:hidden;
+  background:#101416
 }
-.terminal-prompt {
-  font-size:10px;
-  color:#f4f6ef;
-  margin-bottom:18px;
-  white-space:normal
+.terminal-capture img {
+  display:block;
+  width:100%;
+  height:auto
 }
-.terminal-steps {
-  margin-left:19px;
-  font-size:9px
-}
-.terminal-steps p {
-  display:grid;
-  grid-template-columns:90px 1fr;
-  margin-bottom:6px;
-  gap:8px
-}
-.terminal-steps p>span:first-child {
-  color:#dce7cf
-}
-.terminal-steps p>span:last-child {
-  color:#a0af98
-}
-.terminal-ledger {
-  border-top:1px solid #3d4d3c;
-  margin:25px 0 16px;
-  padding-top:17px;
-  font-size:9px
-}
-.terminal-ledger p {
-  display:grid;
-  grid-template-columns:90px 1fr;
-  gap:8px;
-  margin-bottom:5px
-}
-.ledger-verified {
-  color:var(--lime)
-}
-.ledger-observed {
-  color:#ccdbef
-}
-.ledger-believed {
-  color:#f0d49a
-}
-.terminal-ledger p>span:last-child {
-  color:#c1cdb8
-}
-.terminal-input {
-  margin:20px 0 0;
-  display:flex;
-  align-items:center
-}
-.cursor {
-  height:14px;
-  width:6px;
-  background:var(--lime);
-  animation:blink 1.5s step-end infinite
+.terminal-capture:focus-visible {
+  outline:3px solid var(--ink);
+  outline-offset:7px
 }
 .terminal-caption {
   display:flex;
   justify-content:space-between;
   gap:15px;
   color:var(--muted);
-  font-size:8px;
+  font-size:10px;
   letter-spacing:.5px;
-  padding:27px 0 0 10px
+  padding:27px 0 0 10px;
+  flex-wrap:wrap
+}
+.terminal-caption a {
+  text-decoration:underline;
+  text-underline-offset:3px
 }
 .terminal-caption>span:last-child {
   font-family:var(--sans);
   letter-spacing:0;
-  font-size:9px
+  font-size:11px
 }
 .providers {
   border-block:1px solid var(--line)
@@ -697,14 +602,6 @@ code {
 .skip-link:focus {
   transform:translateY(0)
 }
-@keyframes blink {
-  0%,65% {
-    opacity:1
-  }
-  66%,100% {
-    opacity:0
-  }
-}
 @media(min-width:1500px) {
   .hero {
     gap:95px
@@ -725,24 +622,8 @@ code {
   .hero-description {
     font-size:13px
   }
-  .terminal-content {
-    padding:24px 19px
-  }
-  .terminal-prompt {
-    font-size:9px
-  }
-  .terminal-steps,.terminal-ledger {
-    font-size:8px
-  }
-  .terminal-welcome div>span {
-    font-size:8px
-  }
-  .terminal-steps p,.terminal-ledger p {
-    grid-template-columns:81px 1fr;
-    gap:5px
-  }
   .terminal-caption {
-    font-size:7px
+    font-size:9px
   }
   .approach {
     gap:50px
@@ -824,27 +705,10 @@ code {
     justify-self:end
   }
   .terminal {
-    font-size:12px;
     transform:rotate(-.6deg)
   }
-  .terminal-content {
-    padding:27px
-  }
-  .terminal-prompt {
-    font-size:12px
-  }
-  .terminal-steps,.terminal-ledger {
-    font-size:11px
-  }
-  .terminal-welcome div>span {
-    font-size:10px
-  }
-  .terminal-steps p,.terminal-ledger p {
-    grid-template-columns:105px 1fr;
-    gap:8px
-  }
   .terminal-caption {
-    font-size:8px
+    font-size:10px
   }
   .hero-note {
     font-size:9px
@@ -1038,54 +902,13 @@ code {
   .terminal {
     box-shadow:8px 9px 0 #dfe4d5
   }
-  .terminal-bar {
-    height:36px;
-    padding-inline:13px;
-    font-size:8px
-  }
-  .terminal-content {
-    padding:21px 16px
-  }
-  .terminal-command {
-    font-size:10px;
-    margin-bottom:24px
-  }
-  .terminal-welcome {
-    gap:12px;
-    margin-bottom:24px
-  }
-  .ascii-owl {
-    font-size:24px
-  }
-  .terminal-welcome strong {
-    font-size:15px
-  }
-  .terminal-welcome div>span {
-    font-size:8px
-  }
-  .terminal-prompt {
-    font-size:9px
-  }
-  .terminal-steps,.terminal-ledger {
-    font-size:8px
-  }
-  .terminal-steps p,.terminal-ledger p {
-    grid-template-columns:83px 1fr;
-    gap:5px
-  }
-  .terminal-steps {
-    margin-left:14px
-  }
-  .terminal-ledger {
-    margin-top:20px
-  }
   .terminal-caption {
-    font-size:6px;
+    font-size:9px;
     gap:8px;
     padding:22px 0 0 1px
   }
   .terminal-caption>span:last-child {
-    font-size:7px
+    font-size:10px
   }
   .providers p {
     font-size:10px;

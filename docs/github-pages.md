@@ -4,7 +4,7 @@ The project site is published at <https://plicerin.github.io/freecode/>.
 
 ## Edit and preview
 
-`site/` contains plain HTML, CSS, JavaScript, and the Bubo SVG. No package install or build step is needed. Keep site feature claims aligned with code published on the default branch; npm releases may lag behind it. The terminal session is labeled as illustrative.
+`site/` contains plain HTML, CSS, JavaScript, the Bubo SVG, and a captured terminal PNG. No package install or build step is needed. Keep site feature claims aligned with code published on the default branch; npm releases may lag behind it. The hero uses an actual freecode startup capture, labeled with its release and mock provider. Its full-size link opens the original PNG.
 
 From the repository root, preview with:
 
@@ -14,7 +14,7 @@ python -m http.server 4173 --bind 127.0.0.1
 
 Open <http://127.0.0.1:4173/site/>. Relative asset URLs work both here and under GitHub Pages' `/freecode/` project path.
 
-Check desktop and narrow mobile widths, keyboard focus, installation tabs (arrow keys/Home/End), and copy buttons. The npm instructions remain available without JavaScript. With JavaScript disabled, a quick-start link supplies the other installation options. Reduced-motion preferences disable the cursor animation and smooth scrolling. Clipboard access requires a secure context or localhost; failure displays instructions for manual copying.
+Check desktop and narrow mobile widths, keyboard focus, installation tabs (arrow keys/Home/End), and copy buttons. The npm instructions remain available without JavaScript. With JavaScript disabled, a quick-start link supplies the other installation options. Reduced-motion preferences disable smooth scrolling and animated transitions. Clipboard access requires a secure context or localhost; failure displays instructions for manual copying.
 
 The site has no analytics, tracking scripts, cookies, forms, or API calls. Google Fonts supplies Manrope and IBM Plex Mono, so a browser may make requests to Google's font services; fallback fonts work if those requests fail. The content security policy allows local scripts/assets and those font services only.
 
@@ -83,3 +83,12 @@ The published release is built from `792bde9`, with package version 0.1.18 and b
 The website pins npm and mock commands to 0.1.18 and keeps the source alternative. It describes background MCP initialization with stable per-turn tools, queued automatic initial prompts, the 600 ms/input-settled animation, scoped approval choices, explicit Shell identity, local redacted approval evidence and keyboard-only thinking disclosure. ProcessStop is explicitly Windows-host-only, asks for one-time approval even in bypass, and is unavailable inside Docker. General host Shell grants still permit arbitrary code; recognizable stop-command checks are not an OS sandbox or a complete script analyzer. No fixed cold-start latency, complete model reasoning suppression, universal model support, native cross-platform sandboxing or tamper-proof logs are claimed.
 
 Local previews at 1440px desktop and 390px mobile showed no horizontal overflow. All local anchors resolved, and source/mock tabs selected their matching commands and panels. The existing CSP, fonts, CSS, JS and SVG are retained. The website deployment follows confirmed registry publication; live deployment and asset checks complete the release.
+
+
+## Actual terminal capture — 2026-12-11
+
+The hero illustration was replaced with `site/assets/freecode-terminal-0.1.18.png`, an unaltered screenshot of the published npm CLI (`0.1.18+792bde9`) running through a live xterm.js terminal connected to a Windows ConPTY subprocess. It shows the real owl, provider/model box, ready message, input and status bar. It is a static screenshot, not an interactive session or evidence of real model inference.
+
+The capture used `node dist/cli.js --provider mock --model mock-1` in an isolated `sample-project`, with a separate home, memory disabled, update checks disabled, no integrations, and credential environment variables removed. No prompt was submitted and no model API was contacted. Only the terminal element was captured; no desktop content or private conversations are included. Terminal dimensions were 88 columns by 32 rows, with an 18px monospace font. The original 919 × 842 PNG is linked for readable inspection at full size. To refresh it, capture the actual released CLI again and update the image, dimensions, alt text, release label and this record together; do not recreate a transcript in HTML.
+
+Validation: desktop (1440px) and mobile (390px) browser previews loaded the PNG at its original dimensions, preserved the complete image, and showed no horizontal overflow. The capture and caption link to the same full-size asset, and the page retains working local anchors and installation tabs.
