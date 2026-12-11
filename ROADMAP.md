@@ -2,7 +2,7 @@
 
 **Historical comparison target:** Anthropic Claude Code v2.1.x, based on its public changelog at the time of the original roadmap. This update checks freecode's source; it does not re-audit the latest Claude Code release.
 **Method:** track implemented foundations and remaining work against repository source and tests. The shipped notes preserve earlier release history; the current snapshot below supersedes their old defaults and status claims.
-**Created:** 2026-06-04 · **Reviewed:** 2026-12-10 · **Source baseline:** `c85cdad` plus 0.1.18 release metadata · **Release target:** `0.1.18` (publication pending)
+**Created:** 2026-06-04 · **Reviewed:** 2026-12-10 · **Source baseline:** `c85cdad` plus 0.1.18 release metadata · **Published package:** `0.1.18` · **Release commit:** `792bde9`
 
 > **2026-12-08 maintenance review.** The June handover predates later reliability, memory, and UI changes. Cold-start retry, Tauri/Cargo check recognition, workflow concurrency limits, and the manual endpoint picker have shipped. Local-model coding capability still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md).
 

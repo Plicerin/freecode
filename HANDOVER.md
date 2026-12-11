@@ -1,6 +1,6 @@
 # freecode handover
 
-**Reviewed:** 2026-12-10 · **Branch:** `main` · **Source baseline:** `c85cdad` plus 0.1.18 release metadata · **Release target:** `0.1.18` (publication pending)
+**Reviewed:** 2026-12-10 · **Branch:** `main` · **Source baseline:** `c85cdad` plus 0.1.18 release metadata · **Published package:** `0.1.18` · **Release commit:** `792bde9`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
@@ -226,3 +226,7 @@ The packed 0.1.18-dev.4 tarball included all 32 lazy chunks and no standalone ex
 ## 0.1.18 release preparation — 2026-12-10
 
 Release target 0.1.18 consolidates the approved Shell/permission/process, thinking and startup changes at c85cdad. [CI for that source](https://github.com/Plicerin/freecode/actions/runs/48666610730) passed the full suite, audit, typecheck, Node 20/22 packed installations and live Docker containment/cleanup. The follow-up fixes a platform-specific capitalization assertion while requiring the complete timeout warning on PowerShell, POSIX and Docker. Local Windows validation passed 1,227 tests with nine opt-in Docker tests skipped; no running user application was stopped by validation. The final release archive is built after the release metadata commit so its baked source identity matches that commit. Older development-build notes above are historical validation snapshots.
+
+## 0.1.18 publication confirmed — 2026-12-10
+
+`@vrocket/freecode@0.1.18` is published with the npm latest tag from release commit `792bde9` (runtime `0.1.18+792bde9`). Registry SHA-1 `144e34585eed7eefb61fdd8b33b29ac2652ce156` and SHA-512 integrity match the validated tarball exactly. A clean registry installation passed Node 22.23.1 startup/help/mock/budget smoke checks and production audit reported zero vulnerabilities. All 32 lazy ESM chunks are present. [Release CI](https://github.com/Plicerin/freecode/actions/runs/48669231462) passed tests, typecheck, audit, Node 20/22 packed-package checks and live Docker containment/cleanup. The website now pins the published version and states the startup, reasoning, approval and process-control limits.
