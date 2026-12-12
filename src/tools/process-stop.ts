@@ -19,12 +19,28 @@ export interface ProcessBackend {
 }
 const schema = z.object({ pid: z.number().int().min(5).max(2147483647), descendants: z.boolean().default(false), force: z.boolean().default(false) }).strict();
 const execFileAsync = promisify(execFile);
+const POWERSHELL_TIMEOUT_MS = 15000;
+
+// Avoid machine-wide module discovery on cold Windows runners. Both scripts
+// use JSON, and only inspection needs the built-in CIM module.
+const preamble = String.raw`
+$ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
+Import-Module "$PSHOME\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1"
+`;
+
+export function processInventoryQuery(pid: number, descendants: boolean): string {
+  const id = schema.shape.pid.parse(pid);
+  const query = "SELECT ProcessId, ParentProcessId FROM Win32_Process";
+  return descendants ? query : query + " WHERE ProcessId = " + id;
+}
 
 // A fixed script queries identities. It never executes model-provided PowerShell.
 const inspectionScript = (pid: number, descendants: boolean): string => `
-$ErrorActionPreference = 'Stop'
+${preamble}
+Import-Module "$PSHOME\\Modules\\CimCmdlets\\CimCmdlets.psd1"
 $rootId = ${pid}
-$inventory = @(Get-CimInstance Win32_Process | Select-Object ProcessId, ParentProcessId)
+$inventory = @(Get-CimInstance -Query '${processInventoryQuery(pid, descendants)}')
 $ids = [System.Collections.Generic.List[int]]::new(); $ids.Add($rootId)
 ${descendants ? `for ($i = 0; $i -lt $ids.Count; $i++) {
   foreach ($item in $inventory) { if ([int]$item.ParentProcessId -eq $ids[$i] -and -not $ids.Contains([int]$item.ProcessId)) { $ids.Add([int]$item.ProcessId) } }
@@ -44,26 +60,35 @@ $result = @(foreach ($idValue in $ids) {
 ConvertTo-Json -InputObject $result -Depth 4 -Compress
 `;
 
-async function powershell(script: string, ctx: ToolContext): Promise<string> {
+async function powershell(operation: "inspection" | "stop", script: string, ctx: ToolContext): Promise<string> {
   if (process.platform !== "win32") throw new Error("ProcessStop currently requires Windows. Stop processes manually on other platforms; host Shell termination remains blocked.");
   const executable = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
-  const { stdout } = await execFileAsync(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
-    encoding: "utf8", windowsHide: true, timeout: 15000, maxBuffer: 4 * 1024 * 1024,
-    signal: ctx.signal, env: subprocessEnv(undefined, ctx.subprocess),
-  });
-  return stdout.trim().replace(/^\uFEFF/, "");
+  try {
+    const { stdout } = await execFileAsync(executable, ["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
+      encoding: "utf8", windowsHide: true, timeout: POWERSHELL_TIMEOUT_MS, maxBuffer: 4 * 1024 * 1024,
+      signal: ctx.signal, env: subprocessEnv(undefined, ctx.subprocess),
+    });
+    return stdout.trim().replace(/^\uFEFF/, "");
+  } catch (error) {
+    ctx.signal?.throwIfAborted();
+    // Node's raw error includes the entire encoded script and target data.
+    const timedOut = (error as { killed?: boolean }).killed;
+    const status = timedOut ? "timed out after " + POWERSHELL_TIMEOUT_MS + "ms" : "failed";
+    const effect = operation === "inspection" ? "No stop was issued." : "Process exit is unconfirmed.";
+    throw new Error("Windows process " + operation + " " + status + ". " + effect);
+  }
 }
 
 const windowsBackend: ProcessBackend = {
   async inspect(pid, descendants, ctx) {
-    return JSON.parse(await powershell(inspectionScript(pid, descendants), ctx));
+    return JSON.parse(await powershell("inspection", inspectionScript(pid, descendants), ctx));
   },
   async stop(targets, force, ctx) {
     const encoded = Buffer.from(JSON.stringify(targets), "utf8").toString("base64");
     // Open and retain handles BEFORE checking identities. Kill() uses the held
     // process handle, preventing a recycled numeric PID from becoming the target.
     const script = `
-$ErrorActionPreference = 'Stop'
+${preamble}
 $expected = @([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String('${encoded}')) | ConvertFrom-Json)
 $held = [System.Collections.Generic.List[System.Diagnostics.Process]]::new()
 $stopped = [System.Collections.Generic.List[int]]::new()
@@ -86,7 +111,7 @@ try {
   @{ ok=$false; pids=@($stopped); error=$_.Exception.Message } | ConvertTo-Json -Compress
 } finally { foreach ($p in $held) { $p.Dispose() } }
 `;
-    const result = JSON.parse(await powershell(script, ctx));
+    const result = JSON.parse(await powershell("stop", script, ctx));
     return { ok: result.ok === true, output: JSON.stringify(result), error: result.error,
       metadata: { processes: targets, affectedPids: result.pids, exitConfirmed: false } };
   },

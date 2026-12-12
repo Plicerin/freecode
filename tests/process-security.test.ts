@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { SubprocessSchema } from "../src/config/schema";
 import { spawn } from "node:child_process";
-import { createProcessStopTool, validateProcessIdentities, type ProcessIdentity, type ProcessBackend } from "../src/tools/process-stop";
+import { createProcessStopTool, processInventoryQuery, validateProcessIdentities, type ProcessIdentity, type ProcessBackend } from "../src/tools/process-stop";
 import { prepareShellCommand } from "../src/tools/shell-contract";
 import { createShellTool } from "../src/tools/bash";
 import { createPermissionEngine, createApprovalRequest, type ApprovalRequest, type ApprovalDecision } from "../src/permissions/modes";
@@ -89,6 +89,13 @@ describe("specific process approval", () => {
 });
 
 describe("identity and dispatch checks", () => {
+  test("single-target inspection restricts the CIM query to the validated PID", () => {
+    expect(processInventoryQuery(20188, false)).toBe("SELECT ProcessId, ParentProcessId FROM Win32_Process WHERE ProcessId = 20188");
+    for (const pid of [0, -1, 1.5, NaN, 2147483648]) expect(() => processInventoryQuery(pid, false)).toThrow();
+  });
+  test("tree inspection still collects parent links across the process table", () => {
+    expect(processInventoryQuery(20188, true)).toBe("SELECT ProcessId, ParentProcessId FROM Win32_Process");
+  });
   test("executable replacement and newly spawned descendants require fresh approval", async () => {
     for (const changed of [[identity({ executable: "C:\\Other\\App.exe" })], [identity(), identity({ pid: 20189, parentPid: 20188 })]]) {
       const f = fixtureBackend(); const prepared = await f.tool.prepareApproval!({ pid: 20188, force: true, descendants: true }, context());
@@ -205,9 +212,9 @@ test.skipIf(process.platform !== "win32")("native ProcessStop targets only an ow
     }));
     const tool = createProcessStopTool(); const pid = child.pid!;
     const prepared = await phase("inspect identity", 17000, () => tool.prepareApproval!({ pid, force: true, descendants: false }, context()));
-    expect(JSON.stringify(prepared.preview)).toContain(String(pid));
+    expect(prepared.preview).toMatchObject({ targets: [{ pid, parentPid: process.pid, name: "node" }] });
     const result = await phase("recheck identity and stop", 32000, () => prepared.run());
-    expect(result.ok).toBe(true); expect(result.metadata?.affectedPids).toEqual([pid]);
+    expect(result.error).toBeUndefined(); expect(result.ok).toBe(true); expect(result.metadata?.affectedPids).toEqual([pid]);
     await phase("confirm exit", 5000, () => exited);
   } finally { if (child.exitCode === null && child.signalCode === null) child.kill(); }
 }, 70000);
