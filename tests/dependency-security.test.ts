@@ -1,13 +1,20 @@
 import { inputBoundsError } from "../src/utils/input-bounds";
 import { test, expect } from "bun:test";
-import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 import { WorkflowFileSchema } from "../src/agent/workflow";
 
-test("malformed patch headers terminate in a memory/time bounded child", () => {
+test("malformed patch headers terminate in a memory/time bounded child", async () => {
   const script = `const {parsePatch,applyPatch}=require('diff');for(const c of ['\\r','\\u2028','\\u2029']){const patch='--- before'+c+'bad\\n+++ after\\n@@ -1 +1 @@\\n-a\\n+b\\n';try{parsePatch(patch)}catch{}try{applyPatch('a\\n',patch)}catch{}}console.log('finished')`;
-  const result = spawnSync("node", ["--max-old-space-size=64", "-e", script], { cwd: join(import.meta.dir, ".."), encoding: "utf8", timeout: 3000 });
-  expect(result.error).toBeUndefined(); expect(result.status).toBe(0); expect(result.stdout).toContain("finished");
+  // As in node-runtime.test.ts, avoid Bun's premature Windows spawnSync timeout.
+  const child = Bun.spawn(["node", "--max-old-space-size=64", "-e", script], {
+    cwd: join(import.meta.dir, ".."), stdout: "pipe", stderr: "inherit",
+  });
+  const timer = setTimeout(() => child.kill(), 3000);
+  try {
+    const [status, stdout] = await Promise.all([child.exited, new Response(child.stdout).text()]);
+    expect(status).toBe(0);
+    expect(stdout).toContain("finished");
+  } finally { clearTimeout(timer); }
 });
 
 test("oversized repository workflow collections are rejected", () => {

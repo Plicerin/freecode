@@ -301,7 +301,7 @@ async function runVerifyInner(plan: VerifyPlan, cwd: string, signal?: AbortSigna
     let approval: Awaited<ReturnType<typeof executionApproval>>;
     try {
       approval = await executionApproval(command, cwd, security, signal);
-      if (!await approval.valid()) return { ok: false, ranCommands: ran, failedCommand: command, output: "Repository contents or execution directory changed during approval; request approval again." };
+      if (!await approval.valid()) return { ok: false, ranCommands: ran, failedCommand: command, output: "Repository contents or execution directory changed during approval, or approval was revoked; request approval again." };
     } catch (error) {
       if (signal?.aborted) throw error;
       return { ok: false, ranCommands: ran, failedCommand: command, output: String((error as Error).message ?? error) };
@@ -309,7 +309,7 @@ async function runVerifyInner(plan: VerifyPlan, cwd: string, signal?: AbortSigna
     budget?.takeTool();
     if (signal?.aborted) return { ok: false, ranCommands: ran, failedCommand: command, output: "Verification cancelled" };
     ran.push(command);
-    const { code, output } = await runOne(command, cwd, signal, security.subprocess && { ...security.subprocess, projectRoot: security.repositoryRoot ?? cwd }, async () => { if (!await approval.valid()) throw new Error("Repository contents changed during subprocess startup; request approval again."); });
+    const { code, output } = await runOne(command, cwd, signal, security.subprocess && { ...security.subprocess, projectRoot: security.repositoryRoot ?? cwd }, async () => { if (!await approval.valid()) throw new Error("Repository contents changed during subprocess startup or approval was revoked; request approval again."); });
     if (code !== 0) {
       return { ok: false, ranCommands: ran, failedCommand: command, output };
     }

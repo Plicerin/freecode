@@ -654,6 +654,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       let request = createApprovalRequest(tool.name, executionArgs, tool.permission, cwd, opts.signal);
       let prepared: Awaited<ReturnType<NonNullable<typeof tool.prepareApproval>>> | undefined;
       let resourceKey = approvalGrantKey(request);
+      let grantValid = (): boolean => true;
       let commandApproval: Awaited<ReturnType<typeof executionApproval>> | undefined;
       let approval: import("../permissions/modes").ApprovalDecision;
       try {
@@ -665,7 +666,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         if (isShellTool(tool.name)) {
           commandApproval = await executionApproval(String(executionArgs.command), resolve(cwd, executionArgs.cwd ?? "."), { permission: opts.permission, promptUser: opts.promptUser, repositoryRoot: cwd, subprocess: opts.subprocess, toolName: tool.name, shellPath: tool.shell?.executable }, opts.signal, executionArgs);
           approval = "allow";
-        } else approval = await abortable(opts.permission.decide(request, opts.promptUser), opts.signal);
+        } else approval = await abortable(opts.permission.decide(request, opts.promptUser, valid => { grantValid = valid; }), opts.signal);
       } catch (error) {
         if (opts.signal?.aborted) throw error;
         const denied = String((error as Error).message ?? error);
@@ -692,8 +693,8 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
         continue;
       }
       const scopeError = opts.permission.checkScope(request);
-      if (scopeError || approvalGrantKey(request) !== resourceKey || commandApproval && !await commandApproval.valid()) {
-        const message = scopeError ?? "Tool target changed while awaiting approval. Request approval again.";
+      if (scopeError || !grantValid() || approvalGrantKey(request) !== resourceKey || commandApproval && !await commandApproval.valid()) {
+        const message = scopeError ?? "Tool target changed while awaiting approval or the grant was revoked. Request approval again.";
         messages.push({ role: "tool", toolCallId: call.id, name: call.name, content: message });
         opts.onEvent({ type: "tool_result", result: { id: call.id, output: message, ok: false, durationMs: 0 } });
         continue;
@@ -705,7 +706,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
       budget.check();
       if (opts.signal?.aborted) throw opts.signal.reason ?? new Error("Aborted");
       const t0 = Date.now();
-      const result = await abortable(prepared ? prepared.run() : tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget, subprocess: opts.subprocess, beforeSubprocessStart: commandApproval ? async () => { if (!await commandApproval.valid()) throw new Error("Repository contents changed during subprocess startup; request approval again."); } : undefined }), opts.signal);
+      const result = await abortable(prepared ? prepared.run() : tool.run(executionArgs, { cwd, signal: opts.signal, accessPolicy: opts.permission.accessPolicy, budget, subprocess: opts.subprocess, beforeSubprocessStart: commandApproval ? async () => { if (!await commandApproval.valid()) throw new Error("Repository contents changed during subprocess startup or approval was revoked; request approval again."); } : undefined }), opts.signal);
       const mutatedByTool = mayMutate ? await observeChanges() : false;
       const durationMs = Date.now() - t0;
       // Scrub secrets from tool output BEFORE it touches the model, transcript,

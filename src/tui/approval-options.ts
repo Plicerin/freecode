@@ -6,6 +6,15 @@ import { isPersistableGrant } from "../config/permission-grants";
 /** Shared text for the real REPL and tests; scope and lifetime are explicit. */
 export function approvalOptions(req: ApprovalRequest, canGrantTool = true): { lines: string[]; warning?: string } {
   if (req.tool === "ProcessStop") return { lines: ["[y] approve stopping only these process identities once", "[n] deny this call · Esc stop the task"], warning: "No session, project or bypass approval applies. Verify the executable, start time, force option and descendants before approving." };
+  if (isShellTool(req.tool)) return {
+    lines: [
+      "[y] approve this command once",
+      "[s] repeat this exact command for this session (also R)",
+      "[p] save this exact command for this project snapshot",
+      "[n] deny this call · Esc stop the task",
+    ],
+    warning: "Changes to the command, directory, execution policy or snapshot require fresh approval. Host commands can access files and network outside the project.",
+  };
   const trust = req.tool === "RepositoryTrust";
   const lines = [trust ? "[y] trust this snapshot once" : "[y] approve this call once", trust ? "[r] trust this snapshot for this session" : "[r] repeat this resource/exact command for this session"];
   if (trust || isPersistableGrant(approvalGrantKey(req))) lines.push(trust ? "[a] save trust for this snapshot" : "[a] always approve this resource (saved for this project)");
@@ -14,7 +23,7 @@ export function approvalOptions(req: ApprovalRequest, canGrantTool = true): { li
     lines.push(trust ? "[p] always trust this project, including future edits (saved)" : `[p] always approve ${req.tool} in this project (saved)`);
   }
   lines.push("[n] deny this call · Esc stop the task");
-  const warning = trust ? "Project trust does not approve commands. Snapshot checks still protect each dispatch." : isShellTool(req.tool) ? "S/P approve arbitrary shell commands. Host commands can access files/network outside the project; Docker applies only when configured." : req.tool === "Agent" ? "This approves Agent dispatch; subagent tools keep their own approvals." : undefined;
+  const warning = trust ? "Project trust does not approve commands. Snapshot checks still protect each dispatch." : req.tool === "Agent" ? "This approves Agent dispatch; subagent tools keep their own approvals." : undefined;
   return { lines, warning };
 }
 

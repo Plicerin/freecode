@@ -278,28 +278,26 @@ New background logs live under `~/.freecode/shell-logs/<canonical-project-hash>/
 
 Each provider attempt now logs a `request` event with the build version, provider/model, actual shell identity, planned input/output limits, tool names and system-prompt hash. The full system prompt, authorization headers and inherited environment values are not logged by this event. Tool results in REPL and headless logs include redacted execution metadata. Installing an updated CLI cannot replace an already-running process: restart freecode and resume the conversation to load these changes.
 
-### Approval scopes (0.1.18)
+### Approval scopes
 
-Version 0.1.18 includes the choices below. Restart freecode after updating to load them.
+**Source update after 0.1.18.** The published 0.1.18 CLI still has broad Shell approvals and caches saved grants. Restart every older instance with updated code to use the rules below. Old blanket Shell and Bash grants are ignored.
 
-Version 0.1.17 used resource/exact-command grants, which could prompt for each different command or repository edit. Version 0.1.18 adds these explicit choices:
-
-| Key | Scope | Lifetime |
+| Key | Shell and verification commands | Other eligible tools |
 | --- | --- | --- |
-| `Y` | This call only | Once |
-| `R` | This resource or exact command | Current session |
-| `S` | This named tool in this project | Current session |
-| `P` | This named tool in this project | Saved across restarts |
-| `A` (shown for read resources) | This file/search root | Saved across restarts |
-| `N` / Esc | Deny this call / stop the task | No new grant |
+| `Y` | Approve once | Approve once |
+| `R` | Repeat this exact command for this session | Repeat this resource for this session |
+| `S` | Same as `R` | Approve this named tool in this project for this session |
+| `P` | Save this exact command for this project snapshot | Save this named tool for this project |
+| `A` | Legacy shortcut for `R` | Save an eligible read resource |
+| `N` / Esc | Deny / stop the task | Deny / stop the task |
 
-Session grants last until this freecode process closes, including `/new` and model/provider switches; use `/permissions revoke` to clear them earlier. Waiting parallel calls recheck the preceding decision instead of displaying redundant prompts. Saved grants are user-owned in `~/.freecode/permissions.json`, bound to the canonical project root and tool name; aliases share that identity. Old bare tool-wide strings never migrate into broad consent. Narrow grants retain their earlier file/search-root/WebFetch-origin/exact-call meaning. `A` remains a compatible shortcut for narrow exact-call session grants but is no longer advertised as a broad or permanent shell approval.
+For example, approving `bun run typecheck` with `S` lets the same check repeat in the current session. A different command, directory, argument, shell executable, execution policy or monitored repository fingerprint requires fresh command approval. `P` saves a hash of the exact request for reuse across restarts. This applies to host and Docker commands, including the legacy Bash tool. Changes to monitored source files can trigger a new prompt even for the same test command. A host command still runs with your OS permissions and can access files and network outside the project.
 
-For Shell, `S`/`P` explicitly permit arbitrary commands launched in this project, including different commands after edits. This describes the approval's project identity, not OS confinement: approved host commands can access files and network outside the project. Configured Docker restrictions and the denylist still apply; changing subprocess/sandbox policy requires renewed Shell consent. File-tool grants retain path, sensitive-file and symlink checks; externally configured file roots require separate resource approvals. Web-origin restrictions also remain enforced. A grant for Agent dispatch never grants its subagent tools.
+Repository trust has its own prompt. `S` and `P` there cover future project edits, while command approvals remain exact. ProcessStop requires its own one-time decision. File tools retain path and sensitive-file checks. External roots require separate resource approval. Web-origin restrictions still apply. Agent approval covers only dispatch of the agent.
 
-Use `/permissions` to review tool grants and repository trust. `/permissions revoke Shell` removes this project's Shell session/saved grants; `/permissions revoke RepositoryTrust` clears repository trust; `/permissions revoke all` clears both. Revocation affects the current process and future launches; restart other already-running instances to clear their in-memory grants. Headless/background work may reuse explicitly saved project approvals, but cannot manufacture consent or create a new session approval. Failed persistence is reported instead of silently pretending an approval was saved.
+Use `/permissions` to review grants and trust. `/permissions revoke Shell` clears Shell and Bash approvals for this project. `/permissions revoke RepositoryTrust` clears trust. `/permissions revoke all` clears both trust and tool approvals. Saved decisions are rechecked across updated instances, including queued requests and the final command startup check. Revocation cannot stop work that already started. Independent session-only approvals belong to their process, including across `/new` and model changes. Revoke those in the session that granted them or close it.
 
-For a trusted project with many shell steps, choose `S` at the repository-trust prompt and `S` at the Shell prompt. That authorizes project contents and Shell calls for the session without switching all tools to bypass. ProcessStop always requires its own one-time approval. Choose `P` at each prompt to save both decisions across restarts; the preview states that this also trusts future project edits.
+Saved grants live in `~/.freecode/permissions.json`. Headless and background runs may reuse matching saved grants but cannot create interactive consent. A missing or unreadable grant file provides no saved approvals. Simultaneous writers may receive a lock error and must retry. If a crash leaves a sibling `.lock` file, close all freecode instances and verify that no writer is running before removing that lock.
 
 File tools, attachments, and searches default to the current project roots. They resolve symlinks before access and block common credential/configuration files such as `.env`, private-key files, `.ssh`, and `.git`. Extra roots and sensitive-file access require user settings. Shell commands, lifecycle hooks, and external MCP tools run on the host by default and can access resources outside the file-tool scopes. The opt-in Docker sandbox below adds a subprocess isolation boundary.
 
@@ -329,7 +327,7 @@ Roots resolve relative to the active project; add an absolute path to authorize 
 
 Shell and verification commands require two decisions in `manual` and `auto` modes: trust the monitored repository contents, then approve the command. This applies to detected package scripts, configured checks, automatic verification, `/goal` completion and acceptance checks, and manual `/verify`. Declaring a check in settings does not approve its execution. Missing approval context fails closed. Headless/background tasks cannot interactively grant trust or command approval. They may reuse explicitly saved project approvals; otherwise required confirmation fails closed. Explicit `bypass` remains available for trusted unattended execution of ordinary tools; ProcessStop always requires interactive one-time consent.
 
-The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered snapshot trust and exact-command grants; explicit `S`/`P` project/tool choices include future edits. Contents and the canonical working directory are rechecked after approval, after asynchronous sandbox setup, and before dispatch; a change during review prevents execution.
+The trust prompt shows the canonical project root, a content fingerprint, and package scripts. The command preview also includes the complete command, execution directory, fingerprint, package scripts, subprocess policy, and validated Bash arguments when applicable. Package managers may invoke lifecycle scripts and dependencies beyond this preview; it is not a complete expansion of executable code. Changes to monitored contents invalidate remembered snapshot trust and exact-command grants; only the repository-trust prompt offers `S`/`P` trust for future edits to executable contents. Contents and the canonical working directory are rechecked after approval, after asynchronous sandbox setup, and before dispatch; a change during review prevents execution.
 
 In current source the trust prompt offers `Y` for this call, `R` for this snapshot/session, `A` to save this snapshot, `S` to trust the project including future edits for the session, and `P` to save that project trust. Snapshot choices remain fingerprint-bound; explicit project trust is root-bound. Trust alone never authorizes a command. User `~/.freecode/repository-trust.json` stores versioned snapshot/project decisions and accepts earlier fingerprint-only entries without broadening them; invalid trust JSON is refused. Revoke with `/permissions revoke RepositoryTrust` or `/permissions revoke all`.
 

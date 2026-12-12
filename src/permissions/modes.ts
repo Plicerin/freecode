@@ -31,7 +31,8 @@ export interface PermissionEngine {
   /** Change the mode WITHOUT losing remembered grants/denials — so switching
    *  provider/model (which re-resolves config) never forgets your approvals. */
   setMode(mode: PermissionMode): void;
-  decide(req: ApprovalRequest, prompt: ApprovalCallback): Promise<ApprovalDecision>;
+  /** Register a final dispatch check whenever the decision relies on reusable consent. */
+  decide(req: ApprovalRequest, prompt: ApprovalCallback, guard?: (valid: () => boolean) => void): Promise<ApprovalDecision>;
   rememberDenied(req: ApprovalRequest): void;
   isDenied(req: ApprovalRequest): boolean;
   checkScope(req: ApprovalRequest): string | undefined;
@@ -71,12 +72,13 @@ export function approvalGrantKey(req: ApprovalRequest): string {
     if (path) return `${req.tool}::${canonicalPath(path)}`;
     if (req.tool === "WebFetch" && typeof args.url === "string") return `${req.tool}::${new URL(args.url).origin}`;
   } catch { /* Invalid/unresolvable resources are rejected by checkScope. */ }
-  // Shell, search queries, and external tools grant only the exact arguments.
+  // Exact argument identity for dispatch checks. Saved shell approvals also bind the project root.
   return `${req.tool}::${createHash("sha256").update(`${cwd}\n${req.argsSummary}`).digest("hex")}`;
 }
 
 /** Map an approval keypress to a decision. Convention (matches other CLIs):
- *  y = once, r = resource/session, s = tool/session, p = tool/project.
+ *  y = once, r = resource/session, s = session, p = saved project.
+ *  Shell and Bash always narrow S/P to the exact reviewed command.
  *  a retains the legacy scoped-resource behavior; n/d/esc deny.
  *  Returns null for any other key so the handler ignores it. */
 export function approvalDecisionForKey(input: string | undefined, escape: boolean): ApprovalDecision | null {
@@ -97,15 +99,22 @@ function within(root: string, path: string): boolean {
 
 export function createPermissionEngine(mode: PermissionMode, opts?: { grants?: GrantStore; cwd?: string; scopes?: PermissionScopes; audit?: ApprovalObserver }): PermissionEngine {
   const denied = new Set<string>();
-  const allowed = new Set<string>();
-  const saved = new Set<string>();
+  const session = new Set<string>();
   const grants = opts?.grants;
   const cwd = opts?.cwd ?? process.cwd();
   const projectRoot = canonicalPath(cwd);
   const gate = new ApprovalGate();
-  if (grants) for (const key of grants.load()) {
-    const project = parseProjectToolGrant(key);
-    if (isPersistableGrant(key) && (!project || project.root === projectRoot)) { allowed.add(key); saved.add(key); }
+  // Never copy saved grants into the session set. Read inside the approval gate,
+  // including after waiting in the queue, and again at the point of dispatch.
+  function savedGrants(): Set<string> {
+    const saved = new Set<string>();
+    try {
+      for (const key of grants?.load() ?? []) {
+        const project = parseProjectToolGrant(key);
+        if (isPersistableGrant(key) && (!project || project.root === projectRoot)) saved.add(key);
+      }
+    } catch { saved.clear(); }
+    return saved;
   }
   const key = (req: ApprovalRequest) => `${req.cwd ?? cwd}::${req.tool}::${req.argsSummary}`;
   let currentMode = mode;
@@ -113,20 +122,15 @@ export function createPermissionEngine(mode: PermissionMode, opts?: { grants?: G
   const checkScope = (req: ApprovalRequest): string | undefined => currentMode === "bypass"
     ? undefined : toolScopeViolation(req.tool, argumentsOf(req), req.cwd ?? cwd, policy);
   const toolKey = (req: ApprovalRequest): string | undefined => {
-    if (req.tool === "ProcessStop") return;
+    if (req.tool === "ProcessStop" || isShellTool(req.tool)) return;
     try {
       if (!within(projectRoot, canonicalPath(req.cwd ?? cwd))) return;
       if (!/^[a-zA-Z0-9_.:-]{1,256}$/.test(req.tool)) return;
       const args = argumentsOf(req);
       const path = toolPath(req.tool, args, req.cwd ?? cwd);
       if (path && !within(projectRoot, canonicalPath(path))) return;
-      // Changing subprocess policy, including switching Docker off, requires new consent.
-      const subprocess = args.subprocess && typeof args.subprocess === "object" && !Array.isArray(args.subprocess) ? { ...args.subprocess as Record<string, unknown> } : {};
-      // The agent injects its root, while manual verification receives user policy.
-      // The canonical project key already binds roots inside this project. Keep an
-      // unexpected outside root in the boundary so it cannot reuse prior consent.
-      if (typeof subprocess.projectRoot === "string" && within(projectRoot, canonicalPath(subprocess.projectRoot))) delete subprocess.projectRoot;
-      const boundary = createHash("sha256").update(JSON.stringify(isShellTool(req.tool) ? [subprocess, args.sandboxBoundary ?? "off: host execution", args.shell ?? null] : [])).digest("hex");
+      // Preserve the versioned identity of non-shell tools.
+      const boundary = createHash("sha256").update("[]").digest("hex");
       return projectToolGrantKey({ root: projectRoot, tool: req.tool, boundary });
     } catch { return; }
   };
@@ -139,14 +143,22 @@ export function createPermissionEngine(mode: PermissionMode, opts?: { grants?: G
     setScopes(scopes) { policy = resolveAccessPolicy(cwd, scopes); },
     checkScope,
     canGrantTool(req) { return !!toolKey(req); },
-    listGrants() { return [...allowed].map((key) => ({ tool: grantTool(key), scope: parseProjectToolGrant(key) ? `all calls in ${projectRoot}` : key.slice(key.indexOf("::") + 2), duration: saved.has(key) ? "project" : "session" })); },
+    listGrants() {
+      const saved = savedGrants();
+      return [...new Set([...session, ...saved])].map((key) => ({
+        tool: grantTool(key),
+        scope: parseProjectToolGrant(key) ? "all calls in " + projectRoot
+          : isShellTool(grantTool(key)) ? "exact command and snapshot #" + key.slice(-12) : key.slice(key.indexOf("::") + 2),
+        duration: saved.has(key) ? "project" as const : "session" as const,
+      }));
+    },
     revoke(tool) {
-      grants?.revoke?.(tool); // Leave current grants intact if saving revocation fails.
-      for (const key of allowed) if (!tool || grantTool(key) === tool) { allowed.delete(key); saved.delete(key); }
+      grants?.revoke?.(tool);
+      for (const key of session) if (!tool || grantTool(key) === tool || (isShellTool(tool) && isShellTool(grantTool(key)))) session.delete(key);
       if (!tool) denied.clear();
       else for (const identity of denied) if (identity.includes(`::${tool}::`)) denied.delete(identity);
     },
-    async decide(req, cb) {
+    async decide(req, cb, guard) {
       const finish = approvalAudit(req, opts?.audit, currentMode);
       try { return await gate.run(async () => {
         if (req.tool === "ProcessStop") {
@@ -157,27 +169,41 @@ export function createPermissionEngine(mode: PermissionMode, opts?: { grants?: G
         }
         if (currentMode === "bypass") return finish("allow", "bypass");
         if (checkScope(req) || denied.has(key(req))) return finish("deny", "scope-or-denial");
-        const scopedRequest = req.cwd ? req : { ...req, cwd };
-        const resource = approvalGrantKey(scopedRequest);
+        const scopedRequest = { ...req, cwd: req.cwd ?? cwd };
+        const shell = isShellTool(req.tool);
+        // The complete execution preview includes original and effective command,
+        // shell, working directory, policy, arguments, and repository fingerprint.
+        const resource = shell
+          ? req.tool + "::command-v1:" + createHash("sha256").update(JSON.stringify([projectRoot, canonicalPath(scopedRequest.cwd), req.argsSummary])).digest("hex")
+          : approvalGrantKey(scopedRequest);
         const tool = toolKey(scopedRequest);
-        if (allowed.has(resource) || tool && allowed.has(tool)) return finish("allow", allowed.has(resource) ? "resource-grant" : "tool-grant");
+        const saved = savedGrants();
+        const track = (grant: string, persistent: boolean) => {
+          guard?.(() => !denied.has(key(req)) && (persistent ? savedGrants().has(grant) : session.has(grant)));
+        };
+        for (const grant of [resource, tool]) {
+          if (grant && (session.has(grant) || saved.has(grant))) {
+            track(grant, !session.has(grant));
+            return finish("allow", grant === resource ? "resource-grant" : "tool-grant");
+          }
+        }
         if (currentMode === "auto" && req.reason === "safe" && SAFE_TOOLS.has(req.tool)) return finish("allow", "safe-tool");
         const decision = await abortable(Promise.resolve(cb(req)), req.signal);
         req.signal?.throwIfAborted();
-        if (decision === "allow-tool-session" || decision === "allow-tool-project") {
-          if (!tool) throw new Error("Tool-wide approval is limited to this project; approve the external resource separately.");
-          if (decision === "allow-tool-project") {
-            if (!grants || grants.persist(tool) === false) throw new Error("Could not save this tool approval. Choose a session approval or check the user permission store.");
-            saved.add(tool);
+        const toolChoice = decision === "allow-tool-session" || decision === "allow-tool-project";
+        if (toolChoice || decision === "allow-always" || decision === "allow-session") {
+          const grant = toolChoice && !shell ? tool : resource;
+          if (!grant || shell && toolChoice && !within(projectRoot, canonicalPath(scopedRequest.cwd))) {
+            throw new Error("Reusable approval is limited to this project; approve the external resource separately.");
           }
-          allowed.add(tool); finish(decision, "prompt"); return "allow";
-        }
-        if (decision === "allow-always" || decision === "allow-session") {
-          if (decision === "allow-always" && isPersistableGrant(resource) && grants) {
-            if (grants.persist(resource) === false) throw new Error("Could not save this resource approval. Choose a session approval or check the user permission store.");
-            saved.add(resource);
-          }
-          allowed.add(resource); finish(decision, "prompt"); return "allow";
+          const persistent = decision === "allow-tool-project" ||
+            (!shell && decision === "allow-always" && isPersistableGrant(grant) && !!grants);
+          if (persistent) {
+            if (!grants || grants.persist(grant) === false) throw new Error("Could not save this approval. Choose a session approval or check the user permission store.");
+          } else session.add(grant);
+          track(grant, persistent);
+          finish(decision, shell && toolChoice ? "prompt-exact-command" : "prompt");
+          return "allow";
         }
         return finish(decision, "prompt");
       }, req.signal); } catch (error) {

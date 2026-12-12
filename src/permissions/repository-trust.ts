@@ -6,7 +6,7 @@ import { existsSync, lstatSync, readFileSync, readdirSync, realpathSync } from "
 import { join, relative, resolve, isAbsolute } from "node:path";
 import { snapshotChanges } from "../agent/change-tracker";
 import { APP_DIR } from "../utils/paths";
-import { writeFileAtomic } from "../utils/atomic";
+import { withApprovalLock, writeFileAtomic } from "../utils/atomic";
 import { ApprovalGate } from "./approval-gate";
 import { canonicalPath } from "./scope";
 import { abortable } from "../utils/abort";
@@ -93,33 +93,54 @@ export class RepositoryTrust {
     for (const key of this.session) if (key.startsWith(root + "\n") && !key.endsWith(saved.snapshots[root] ?? "no saved snapshot")) result.push(`RepositoryTrust: snapshot ${key.split("\n")[1]!.slice(0, 12)} [session]`);
     return result;
   }
+  private update(change: (current: TrustFile) => void): void {
+    const path = this.path;
+    if (!path) throw new Error("Repository trust cannot be saved without a user trust store; choose session trust.");
+    withApprovalLock(path, () => {
+      // A prompt may have been open while another process revoked trust.
+      const current = this.read();
+      change(current);
+      writeFileAtomic(path, JSON.stringify(current, null, 2));
+    });
+  }
   revoke(root: string): void {
     root = canonicalPath(root);
-    const saved = this.read();
-    delete saved.snapshots[root]; saved.projects = saved.projects.filter((path) => path !== root);
-    if (this.path && existsSync(this.path)) writeFileAtomic(this.path, JSON.stringify(saved, null, 2));
+    if (this.path) this.update(saved => {
+      delete saved.snapshots[root];
+      saved.projects = saved.projects.filter((path) => path !== root);
+    });
     this.projects.delete(root);
     for (const entries of [this.session, this.denied]) for (const key of entries) if (key.startsWith(root + "\n")) entries.delete(key);
   }
-  async authorize(identity: RepositoryIdentity, prompt: ApprovalCallback, signal?: AbortSignal): Promise<boolean> {
+  async authorize(identity: RepositoryIdentity, prompt: ApprovalCallback, signal?: AbortSignal, guard?: (valid: () => boolean) => void): Promise<boolean> {
     return this.gate.run(async () => {
       const root = canonicalPath(identity.root), key = `${root}\n${identity.fingerprint}`;
       if (this.denied.has(key)) return false;
       const saved = this.read();
-      if (this.projects.has(root) || saved.projects.includes(root) || this.session.has(key) || saved.snapshots[root] === identity.fingerprint) return true;
+      const reuse = (valid: () => boolean) => { guard?.(valid); return true; };
+      if (this.projects.has(root)) return reuse(() => this.projects.has(root));
+      if (this.session.has(key)) return reuse(() => this.session.has(key));
+      if (saved.projects.includes(root)) return reuse(() => this.read().projects.includes(root));
+      if (saved.snapshots[root] === identity.fingerprint) return reuse(() => this.read().snapshots[root] === identity.fingerprint);
       const decision = await abortable(Promise.resolve(prompt(createApprovalRequest("RepositoryTrust", { repository: identity.root, fingerprint: identity.fingerprint, packageScripts: identity.scripts, scope: "Trust repository contents for execution. R/A remember this snapshot; S/P also trust future edits in this project. Individual commands still need approval; this is not a sandbox." }, "confirm", identity.root, signal))), signal);
       signal?.throwIfAborted();
       if (decision === "deny") { this.denied.add(key); return false; }
-      if (decision === "allow-tool-session") this.projects.add(root);
-      else if (decision === "allow-tool-project") {
-        if (!this.path) throw new Error("Repository trust cannot be saved without a user trust store; choose session trust.");
-        saved.projects = [...new Set([...saved.projects, root])];
-        writeFileAtomic(this.path, JSON.stringify(saved, null, 2));
+      if (decision === "allow-tool-session") {
         this.projects.add(root);
-      } else if (decision === "allow-always") {
-        if (this.path) { saved.snapshots[root] = identity.fingerprint; writeFileAtomic(this.path, JSON.stringify(saved, null, 2)); }
+        return reuse(() => this.projects.has(root));
+      }
+      if (decision === "allow-tool-project") {
+        this.update(current => { current.projects = [...new Set([...current.projects, root])]; });
+        return reuse(() => this.read().projects.includes(root));
+      }
+      if (decision === "allow-always" && this.path) {
+        this.update(current => { current.snapshots[root] = identity.fingerprint; });
+        return reuse(() => this.read().snapshots[root] === identity.fingerprint);
+      }
+      if (decision === "allow-session" || decision === "allow-always") {
         this.session.add(key);
-      } else if (decision === "allow-session") this.session.add(key);
+        return reuse(() => this.session.has(key));
+      }
       // Y is genuinely once. It never creates standing trust.
       return true;
     }, signal);
@@ -146,14 +167,16 @@ export async function executionApproval(command: string, cwd: string, security: 
   const actual = realpathSync(cwd), rel = relative(root, actual);
   if (isAbsolute(rel) || rel === ".." || rel.startsWith("../") || rel.startsWith("..\\") || resolve(root, rel) !== actual) throw new Error("Execution directory is outside the trusted repository.");
   const identity = await repositoryIdentity(root, signal, actual);
-  if (!await (security.trust ?? defaultRepositoryTrust).authorize(identity, auditedPrompt(security.promptUser, security.permission.audit), signal)) throw new Error("Repository trust was denied; command did not run.");
+  const guards: Array<() => boolean> = [];
+  const guard = (valid: () => boolean) => { guards.push(valid); };
+  if (!await (security.trust ?? defaultRepositoryTrust).authorize(identity, auditedPrompt(security.promptUser, security.permission.audit), signal, guard)) throw new Error("Repository trust was denied; command did not run.");
   const request = createApprovalRequest(security.toolName ?? "Shell", { command, execution, shell: execution.shell, cwd: actual, repository: identity.root, fingerprint: identity.fingerprint, packageScripts: identity.scripts, subprocess: security.subprocess ?? {}, sandboxBoundary: security.subprocess?.sandbox?.mode === "docker" ? { hostWorkspace: identity.root, containerWorkspace: "/workspace", shell: "/bin/sh (Linux)", policy: security.subprocess.sandbox, backgroundShell: "unavailable" } : "off: host execution", arguments: argumentsSnapshot }, "confirm", actual, signal);
-  const decision = await abortable(security.permission.decide(request, security.promptUser), signal);
+  const decision = await abortable(security.permission.decide(request, security.promptUser, guard), signal);
   if (decision === "deny") { security.permission.rememberDenied(request); throw new Error("Execution command approval was denied; command did not run."); }
   return { valid: async () => {
     signal?.throwIfAborted();
     if (realpathSync(cwd) !== actual) return false;
     const current = await repositoryIdentity(identity.root, signal, actual);
-    return current.root === identity.root && current.fingerprint === identity.fingerprint;
+    return current.root === identity.root && current.fingerprint === identity.fingerprint && guards.every(valid => valid());
   } };
 }

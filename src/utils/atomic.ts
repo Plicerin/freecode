@@ -1,4 +1,4 @@
-import { writeFileSync, renameSync, mkdirSync, unlinkSync } from "node:fs";
+import { openSync, closeSync, writeFileSync, renameSync, mkdirSync, unlinkSync } from "node:fs";
 import { dirname } from "node:path";
 
 /** Write a file atomically: write a temp sibling, then rename over the target
@@ -17,4 +17,16 @@ export function writeFileAtomic(path: string, data: string): void {
     try { unlinkSync(tmp); } catch { /* nothing to clean up */ }
     throw err;
   }
+}
+
+/** Serialize short read-modify-write operations across CLI processes. Never hold
+ * the lock while waiting for input. A busy writer must not restore stale grants. */
+export function withApprovalLock<T>(path: string, update: () => T): T {
+  mkdirSync(dirname(path), { recursive: true });
+  const lock = path + ".lock";
+  let fd: number;
+  try { fd = openSync(lock, "wx", 0o600); }
+  catch { throw new Error("Cannot lock approval store. Check permissions or retry after the other writer finishes: " + lock); }
+  try { return update(); }
+  finally { closeSync(fd); unlinkSync(lock); }
 }

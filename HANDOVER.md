@@ -4,6 +4,12 @@
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
+## Unreleased approval fixes · 2026-12-12
+
+Updated builds ignore blanket Shell and Bash grants. Session and saved command approvals match the complete execution preview and monitored repository snapshot. This also applies to verification and Docker. The separate repository-trust decision still supports future edits. Host commands can still exercise the logged-in user's authority.
+
+Saved permissions and trust are checked at reuse and again before dispatch. A short exclusive lock protects each store update. An interrupted writer can leave a lock file, as described in the README. Independent session grants remain process-local. Restart older installations after upgrading. The 0.1.18 approval notes below describe that release.
+
 ## Run and verify
 
 Use Bun 1.3.13, the version pinned in CI:

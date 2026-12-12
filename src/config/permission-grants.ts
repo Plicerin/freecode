@@ -1,10 +1,11 @@
 // User-owned, per-project approval storage. Legacy tool-wide keys never grant access.
-import { existsSync, readFileSync, mkdirSync } from "node:fs";
-import { writeFileAtomic } from "../utils/atomic";
-import { join, dirname, isAbsolute } from "node:path";
+import { readFileSync } from "node:fs";
+import { withApprovalLock, writeFileAtomic } from "../utils/atomic";
+import { join, isAbsolute } from "node:path";
 import { APP_DIR } from "../utils/paths";
 import { canonicalPath } from "../permissions/scope";
 import type { GrantStore } from "../permissions/modes";
+import { isShellTool } from "../tools/shell-contract";
 import { debug } from "../utils/debug";
 
 const PERSISTABLE = new Set(["FileRead", "Glob", "Grep", "ViewImage"]);
@@ -26,7 +27,10 @@ export function parseProjectToolGrant(key: string): ProjectToolGrant | undefined
 export function isPersistableTool(tool: string): boolean { return PERSISTABLE.has(tool); }
 export function isPersistableGrant(grant: string): boolean {
   if (typeof grant !== "string") return false;
-  if (parseProjectToolGrant(grant)) return true;
+  // Old project-wide Shell/Bash approvals must never authorize an exact command.
+  const project = parseProjectToolGrant(grant);
+  if (project) return !isShellTool(project.tool) && project.tool !== "ProcessStop";
+  if (/^(Shell|Bash)::command-v1:[a-f0-9]{64}$/.test(grant)) return true;
   const separator = grant.indexOf("::");
   return separator > 0 && isPersistableTool(grant.slice(0, separator)) && isAbsolute(grant.slice(separator + 2));
 }
@@ -34,14 +38,17 @@ export function grantTool(grant: string): string { return parseProjectToolGrant(
 interface GrantsFile { byCwd?: Record<string, unknown> }
 const underTest = process.env.NODE_ENV === "test";
 const defaultPath = () => join(APP_DIR, "permissions.json");
-function readFileSafe(path: string): GrantsFile {
+function readStore(path: string): GrantsFile {
   try {
-    if (!existsSync(path)) return {};
     const data: unknown = JSON.parse(readFileSync(path, "utf8"));
-    if (!data || typeof data !== "object" || Array.isArray(data)) return {};
-    const byCwd = (data as GrantsFile).byCwd;
-    return byCwd && typeof byCwd === "object" && !Array.isArray(byCwd) ? { byCwd } : {};
-  } catch { return {}; }
+    if (data && typeof data === "object" && !Array.isArray(data)) {
+      const byCwd = (data as GrantsFile).byCwd;
+      if (byCwd && typeof byCwd === "object" && !Array.isArray(byCwd)) return { byCwd };
+    }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
+  }
+  throw new Error("Permission store is unreadable or invalid. Refusing to overwrite it.");
 }
 function validForProject(key: string, cwd: string): boolean {
   if (!isPersistableGrant(key)) return false;
@@ -54,33 +61,40 @@ function projectEntries(file: GrantsFile, cwd: string): Array<[string, unknown]>
 }
 export function readGrants(cwd: string, path?: string): string[] {
   if (path === undefined && underTest) return [];
-  const entries = projectEntries(readFileSafe(path ?? defaultPath()), cwd);
+  try { return storedGrants(readStore(path ?? defaultPath()), cwd); }
+  catch { return []; } // Never fall back to an earlier successful read.
+}
+function storedGrants(file: GrantsFile, cwd: string): string[] {
+  const entries = projectEntries(file, cwd);
   return [...new Set(entries.flatMap(([, stored]) => Array.isArray(stored) ? stored.filter((key): key is string => typeof key === "string" && validForProject(key, cwd)) : []))];
 }
 export function persistGrant(cwd: string, grant: string, path?: string): boolean {
   if (!validForProject(grant, cwd) || (path === undefined && underTest)) return false;
   const target = path ?? defaultPath();
   try {
-    mkdirSync(dirname(target), { recursive: true });
-    const file = readFileSafe(target);
-    const cur = new Set(readGrants(cwd, target)); cur.add(grant);
-    const byCwd = { ...file.byCwd };
-    for (const [alias] of projectEntries(file, cwd)) delete byCwd[alias];
-    byCwd[canonicalPath(cwd)] = [...cur].sort();
-    writeFileAtomic(target, JSON.stringify({ byCwd }, null, 2));
-    return true;
+    return withApprovalLock(target, () => {
+      const file = readStore(target);
+      const cur = new Set(storedGrants(file, cwd)); cur.add(grant);
+      const byCwd = { ...file.byCwd };
+      for (const [alias] of projectEntries(file, cwd)) delete byCwd[alias];
+      byCwd[canonicalPath(cwd)] = [...cur].sort();
+      writeFileAtomic(target, JSON.stringify({ byCwd }, null, 2));
+      return true;
+    });
   } catch (error) { debug.warn("could not persist permission grant", String(error)); return false; }
 }
 export function revokeGrants(cwd: string, tool?: string, path?: string): void {
   if (path === undefined && underTest) return;
   const target = path ?? defaultPath();
-  if (!existsSync(target)) return;
-  const file = readFileSafe(target);
-  const byCwd = { ...file.byCwd };
-  const remaining = readGrants(cwd, target).filter((key) => grantTool(key) !== tool);
-  for (const [alias] of projectEntries(file, cwd)) delete byCwd[alias];
-  if (tool && remaining.length) byCwd[canonicalPath(cwd)] = remaining;
-  writeFileAtomic(target, JSON.stringify({ byCwd }, null, 2));
+  withApprovalLock(target, () => {
+    const file = readStore(target);
+    if (!file.byCwd) return;
+    const byCwd = { ...file.byCwd };
+    const remaining = storedGrants(file, cwd).filter((key) => grantTool(key) !== tool && !(tool && isShellTool(tool) && isShellTool(grantTool(key))));
+    for (const [alias] of projectEntries(file, cwd)) delete byCwd[alias];
+    if (tool && remaining.length) byCwd[canonicalPath(cwd)] = remaining;
+    writeFileAtomic(target, JSON.stringify({ byCwd }, null, 2));
+  });
 }
 export function makeGrantStore(cwd: string, path?: string): GrantStore {
   return { load: () => readGrants(cwd, path), persist: (grant) => persistGrant(cwd, grant, path), revoke: (tool) => revokeGrants(cwd, tool, path) };
