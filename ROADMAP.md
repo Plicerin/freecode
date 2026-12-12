@@ -2,7 +2,7 @@
 
 **Historical comparison target:** Anthropic Claude Code v2.1.x, based on its public changelog at the time of the original roadmap. This update checks freecode's source; it does not re-audit the latest Claude Code release.
 **Method:** track implemented foundations and remaining work against repository source and tests. The shipped notes preserve earlier release history; the current snapshot below supersedes their old defaults and status claims.
-**Created:** 2026-06-04 · **Reviewed:** 2026-12-12 · **Source baseline:** `d44f920` · **Release:** `0.1.19`
+**Created:** 2026-06-04 · **Reviewed:** 2026-12-12 · **Source baseline:** `7c37f1a` · **Release:** `0.1.20`
 
 > **2026-12-08 maintenance review.** The June handover predates later reliability, memory, and UI changes. Cold-start retry, Tauri/Cargo check recognition, workflow concurrency limits, and the manual endpoint picker have shipped. Local-model coding capability still needs a documented live evaluation. See [HANDOVER.md](HANDOVER.md).
 
@@ -10,8 +10,8 @@ Track each feature against source and tests. Automated checks cover mocked provi
 
 ## Current verification and priorities
 
-- Unreleased after 0.1.19 · Docker uses filtered copies by default and exports eligible Shell changes for manual review. Direct host mounts require explicit selection. Windows CI covers native process consent, startup and Shell behavior. Actions and the Docker test image are pinned, with weekly Dependabot checks.
-- Local Windows checks for these changes passed with 1,244 tests across 157 files, zero failures and ten live Docker tests skipped. Typecheck and dependency audit passed. Hosted Windows and real Docker results are pending.
+- v0.1.20 · 2026-12-12. Docker uses filtered copies by default and exports eligible Shell changes for manual review. Direct host mounts require explicit selection. Windows CI covers native process consent, startup and Shell behavior. Actions and the Docker test image are pinned, with weekly Dependabot checks.
+- Local Windows checks for these changes passed with 1,246 tests across 157 files, zero failures and ten live Docker tests skipped. Typecheck and dependency audit passed. [CI at `7c37f1a`](https://github.com/Plicerin/freecode/actions/runs/49031945310) passed all five jobs, including 151 Windows tests and all ten real Docker tests.
 - v0.1.19 · 2026-12-12. Recheck saved permissions and repository trust across running instances and before dispatch. Limit Shell and verification reuse to exact commands and snapshots. Earlier broad Shell grants are ignored. Native process confinement remains open.
 
 - 0.1.19 suite: **1,235 locally passed, 9 Docker integration tests skipped, 0 failed, across 155 files**, including 30 Shell/process/log/runtime regressions, 33 approval-scope/headless regressions, 43 memory-cache/streaming/compaction regressions and 27 context/model-capability regressions; typecheck: `bun run typecheck` passed; Node build and package smoke passed on Node 22.23.1; CI runtime: **Bun 1.3.13** on Ubuntu. Terminal-dependent assertions use the active icon set.

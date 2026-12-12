@@ -1,16 +1,16 @@
 # freecode handover
 
-**Reviewed:** 2026-12-12 · **Branch:** `main` · **Source baseline:** `d44f920` · **Release:** `0.1.19`
+**Reviewed:** 2026-12-12 · **Branch:** `main` · **Source baseline:** `7c37f1a` · **Release:** `0.1.20`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
-## Unreleased security changes after 0.1.19
+## 0.1.20 security and Windows fixes · 2026-12-12
 
 Docker's `workspaceSource` now defaults to `copy`. Existing Docker users should check toolchain availability and review the [migration and patch instructions](README.md#workspace-access-and-reviewing-edits). Only `bind` provides direct project visibility and immediate host writes. `workspace` controls write access separately. The approval preview, model instructions and `/doctor` report the chosen boundary.
 
-The Windows job runs the native consent fixture and focused startup, Shell, subprocess, approval and portable sandbox tests. Each native stage has its own time limit and timing output. Transient Windows locks receive bounded cleanup retries. CI action pins are full commits, checkout credentials are disabled, and the Docker job pulls the digest in `.github/docker/Dockerfile`. Dependabot proposes weekly action and image updates.
+Single-process inspection now queries only the requested PID and loads the built-in PowerShell modules directly. Tree inspection still verifies parent links. Docker normalizes Windows short paths before checking the workspace. The Windows job runs the native consent fixture and focused startup, Shell, subprocess, approval and portable sandbox tests. Each native stage has its own time limit and timing output. Transient Windows locks receive bounded cleanup retries. CI action pins are full commits, checkout credentials are disabled, and the Docker job pulls the digest in `.github/docker/Dockerfile`. Dependabot proposes weekly action and image updates.
 
-Local validation on Windows with Bun 1.3.13 completed with **1,244 passed, 10 skipped and 0 failed across 157 files**. Typecheck and dependency audit passed. A frozen install with scripts disabled made no changes. Docker was unavailable locally, so all ten real container cases and the hosted CI jobs still need verification on this revision.
+Local validation on Windows with Bun 1.3.13 completed with **1,246 passed, 10 skipped and 0 failed across 157 files**. Typecheck and dependency audit passed. A frozen install with scripts disabled made no changes. Docker was unavailable locally. [CI for the source baseline](https://github.com/Plicerin/freecode/actions/runs/49031945310) passed all five jobs, including 151 Windows tests, all ten real Docker cases, and Node 20 and 22 package checks.
 
 ## 0.1.19 approval fixes · 2026-12-12
 

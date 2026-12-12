@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Release 0.1.19 (2026-12-12).** Saved approvals and repository trust are rechecked across running instances and before dispatch. Shell and verification approvals cover only the exact reviewed command and project snapshot. Old blanket Shell grants are ignored. Restart every freecode instance after upgrading. See [approval scopes](#approval-scopes) for details.
+> **Release 0.1.20 (2026-12-12).** When you enable Docker, freecode now runs commands in a filtered project copy by default. Review eligible Shell edits as a patch before applying them. This release also fixes Windows process inspection and sandbox handling of short file paths. Restart freecode after upgrading. See [workspace access and reviewing edits](#workspace-access-and-reviewing-edits).
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -356,7 +356,7 @@ With sandbox mode off, these controls do not restrict filesystem or network acce
 
 ## Docker sandbox
 
-> **Unreleased change after `0.1.19`.** Docker now stages a filtered project copy by default, including for existing Docker settings. Published `0.1.19` mounts the full project. Upgrade to a build with this change before relying on copy isolation.
+> **Upgrading from 0.1.19 or earlier?** Docker remains opt-in. Existing Docker configurations now use a fresh filtered copy for each process. Check that the image provides your dependencies and review how to apply edits below. Only select `workspaceSource: "bind"` if you need a direct host mount and trust the entire project.
 
 Set `subprocess.sandbox.mode` to `docker` in **user** settings to run Shell, verification, hooks, and stdio MCP servers in Linux containers. Omission or `{ "mode": "off" }` retains host execution. Container mode is opt-in and stays enforced even in permission `bypass`; repository trust and command approval remain independent gates in manual/auto mode. Startup errors never retry a command on the host.
 
@@ -592,7 +592,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-Version **0.1.19** tightens saved approvals and command reuse. Version 0.1.18 added responsive startup, scoped approvals, explicit Shell identity, verified Windows process-stop consent, approval audit events and collapsed thinking to the earlier context, memory, usage, compaction, verification, budget and opt-in Docker protections. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+Version **0.1.20** adds filtered Docker workspaces and manual patch review. Version 0.1.19 tightened saved approvals and command reuse. Version 0.1.18 added responsive startup, scoped approvals, explicit Shell identity, verified Windows process-stop consent, approval audit events and collapsed thinking to the earlier context, memory, usage, compaction, verification, budget and opt-in Docker protections. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 
