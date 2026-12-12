@@ -24,18 +24,19 @@ const beneath = (root: string, path: string): boolean => {
 
 /** Never resolve a control executable from the command's project directory. */
 export function dockerExecutable(configured: string | undefined, root: string): string {
+  root = realpathSync.native(root);
   const usable = (path: string): boolean => {
-    try { const actual = realpathSync(path); return isAbsolute(path) && lstatSync(actual).isFile() && !beneath(root, resolve(path)) && !beneath(root, actual); } catch { return false; }
+    try { const actual = realpathSync.native(path); return isAbsolute(path) && lstatSync(actual).isFile() && !beneath(root, resolve(path)) && !beneath(root, actual); } catch { return false; }
   };
   if (configured) {
     if (!usable(configured)) throw new Error("Sandbox dockerPath must be an absolute executable outside the project.");
-    return realpathSync(configured);
+    return realpathSync.native(configured);
   }
   const name = process.platform === "win32" ? "docker.exe" : "docker";
   for (const directory of (process.env.PATH ?? "").split(delimiter)) {
     if (!isAbsolute(directory)) continue;
     const path = join(directory, name);
-    if (usable(path)) return realpathSync(path);
+    if (usable(path)) return realpathSync.native(path);
   }
   throw new Error("Docker sandbox is required, but a trusted Docker executable was not found. No host command ran.");
 }
@@ -49,10 +50,12 @@ function endpoint(): string {
   return `unix://${candidates.find((path) => existsSync(path)) ?? candidates[candidates.length - 1]}`;
 }
 
-function workspace(root: string, cwd: string, bind: boolean): { root: string; cwd: string } {
-  root = realpathSync(resolve(root)); cwd = realpathSync(resolve(cwd));
+// Match fs.promises.realpath in the copy inventory. On Windows the non-native
+// synchronous implementation can preserve DOS short aliases (e.g. RUNNER~1).
+function workspace(root: string, cwd: string, bind: boolean): { root: string; hostCwd: string; cwd: string } {
+  root = realpathSync.native(resolve(root)); cwd = realpathSync.native(resolve(cwd));
   if (!beneath(root, cwd)) throw new Error("Sandbox working directory must stay inside the project.");
-  if (resolve(root, "..") === root || beneath(root, realpathSync(homedir())) || beneath(root, realpathSync(tmpdir()))) throw new Error("Sandbox workspace cannot be a filesystem root or include your home directory or system temporary directory.");
+  if (resolve(root, "..") === root || beneath(root, realpathSync.native(homedir())) || beneath(root, realpathSync.native(tmpdir()))) throw new Error("Sandbox workspace cannot be a filesystem root or include your home directory or system temporary directory.");
   if (/[\r\n,]/.test(root)) throw new Error("Sandbox workspace paths containing commas or newlines are unsupported.");
   // A bound host socket/FIFO could bypass network isolation. Never follow links.
   let entries = 0;
@@ -60,12 +63,12 @@ function workspace(root: string, cwd: string, bind: boolean): { root: string; cw
     for (const entry of readdirSync(directory, { withFileTypes: true })) {
       if (++entries > 250000) throw new Error("Sandbox workspace safety inventory exceeded 250,000 entries.");
       if (entry.isSocket() || entry.isFIFO() || entry.isBlockDevice() || entry.isCharacterDevice()) throw new Error("Sandbox workspace contains a host IPC socket, pipe, or device.");
-      if (entry.isSymbolicLink() && !beneath(root, realpathSync(join(directory, entry.name)))) throw new Error("Sandbox symbolic link points outside the workspace.");
+      if (entry.isSymbolicLink() && !beneath(root, realpathSync.native(join(directory, entry.name)))) throw new Error("Sandbox symbolic link points outside the workspace.");
       if (entry.isDirectory()) walk(join(directory, entry.name));
     }
   };
   if (bind) walk(root);
-  return { root, cwd: "/workspace" + (relative(root, cwd) ? "/" + relative(root, cwd).split(sep).join("/") : "") };
+  return { root, hostCwd: cwd, cwd: "/workspace" + (relative(root, cwd) ? "/" + relative(root, cwd).split(sep).join("/") : "") };
 }
 
 /** Refuse engines that would silently ignore requested kernel restrictions. */
@@ -143,9 +146,15 @@ export async function prepareDockerSandbox(configValue: SandboxConfig, invocatio
     if (images.length !== 1 || images[0]?.Os !== "linux" || Object.keys(images[0]?.Config?.Volumes ?? {}).length) throw new Error("Sandbox image must be Linux and must not declare additional writable volumes.");
     let file = invocation.file, args = [...invocation.args];
     if (invocation.shell) { if (invocation.shell !== true) throw new Error("Custom host shells are unsupported in Docker sandbox mode."); args = ["-c", file]; file = "/bin/sh"; }
-    const mapped = (value: string): string => isAbsolute(value) && beneath(locations.root, resolve(value)) ? "/workspace/" + relative(locations.root, resolve(value)).split(sep).join("/") : value;
+    const mapped = (value: string): string => {
+      if (!isAbsolute(value)) return value;
+      // MCP arguments can use either the project spelling supplied by the
+      // caller or its expanded native path. Map only project-relative suffixes.
+      const root = [locations.root, resolve(invocation.projectRoot)].find((base) => beneath(base, resolve(value)));
+      return root ? "/workspace/" + relative(root, resolve(value)).split(sep).join("/") : value;
+    };
     const copy = config.workspaceSource === "copy"
-      ? await stageWorkspace(locations.root, directory, realpathSync(invocation.cwd), invocation.signal)
+      ? await stageWorkspace(locations.root, directory, locations.hostCwd, invocation.signal)
       : undefined;
     const mount = copy?.directory ?? locations.root;
     if (/[\r\n,"]/.test(mount)) throw new Error("Unsupported Docker workspace mount path.");

@@ -66,6 +66,9 @@ test("engines missing kernel limits or seccomp are refused", () => {
 test("project executables and relative Docker paths cannot become trusted launchers", () => {
   const cwd = project(); const file = join(cwd, "docker.exe"); writeFileSync(file, "untrusted");
   expect(() => dockerExecutable(file, cwd)).toThrow(/outside the project/);
+  // Windows runners can supply a DOS short TEMP while file APIs expand it.
+  expect(() => dockerExecutable(realpathSync.native(file), cwd)).toThrow(/outside the project/);
+  expect(() => dockerExecutable(file, realpathSync.native(cwd))).toThrow(/outside the project/);
   expect(() => dockerExecutable("docker", cwd)).toThrow(/absolute executable/);
   expect(dockerExecutable(process.execPath, cwd)).toBeTruthy();
 });
@@ -154,7 +157,7 @@ test("Shell exports changes only after confirmed container removal and cleans up
     expect(readFileSync(patch, "utf8")).toContain("+changed");
     expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("original\n");
     expect(existsSync(success.output.trim().split("\n").at(-1)!)).toBe(false);
-    if (realpathSync(dirname(dirname(patch))) !== realpathSync(tmpdir()) || !basename(dirname(patch)).startsWith("freecode-review-") || basename(patch) !== "changes.patch") throw new Error("Unexpected patch path");
+    if (realpathSync.native(dirname(dirname(patch))) !== realpathSync.native(tmpdir()) || !basename(dirname(patch)).startsWith("freecode-review-") || basename(patch) !== "changes.patch") throw new Error("Unexpected patch path");
     unlinkSync(patch); rmdirSync(dirname(patch));
     writeFileSync(join(cwd, "fail-cleanup"), "");
     const failed = await run();

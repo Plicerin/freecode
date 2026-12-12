@@ -4,7 +4,7 @@ import { basename, dirname, join } from "node:path";
 import { tmpdir } from "node:os";
 import { stageWorkspace, writeReviewPatch } from "../src/utils/sandbox-copy";
 
-const temp = realpathSync(tmpdir());
+const temp = realpathSync.native(tmpdir());
 const owned: string[] = [];
 function fixture() {
   const path = mkdtempSync(join(temp, "freecode-copy-test-"));
@@ -17,7 +17,7 @@ function put(root: string, path: string, value = "fixture") {
 }
 afterEach(() => {
   for (const path of owned.splice(0)) {
-    if (dirname(path) !== temp || !/^freecode-(copy-test|review)-/.test(basename(path))) throw new Error("Unexpected cleanup path");
+    if (realpathSync.native(dirname(path)) !== temp || !/^freecode-(copy-test|review)-/.test(basename(path))) throw new Error("Unexpected cleanup path");
     rmSync(path, { recursive: true, force: true });
   }
 });

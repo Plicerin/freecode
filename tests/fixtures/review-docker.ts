@@ -4,7 +4,7 @@ import { join } from "node:path";
 
 const args = process.argv.slice(2);
 const config = args[args.indexOf("--config") + 1]!;
-const staged = join(realpathSync(config), "workspace");
+const staged = join(realpathSync.native(config), "workspace");
 switch (args[4]) {
   case "info":
     console.log(JSON.stringify({ OSType: "linux", MemoryLimit: true, SwapLimit: true, CpuCfsQuota: true, PidsLimit: true, SecurityOptions: ["name=seccomp"] }));
