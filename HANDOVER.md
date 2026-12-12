@@ -1,10 +1,10 @@
 # freecode handover
 
-**Reviewed:** 2026-12-10 · **Branch:** `main` · **Source baseline:** `c85cdad` plus 0.1.18 release metadata · **Published package:** `0.1.18` · **Release commit:** `792bde9`
+**Reviewed:** 2026-12-12 · **Branch:** `main` · **Source baseline:** `55661db` · **Release:** `0.1.19`
 
 This replaces the June 13 handover for `feat/tier-a-parity` at `c92ae08`. It describes the current source, later fixes, and remaining work. The December review covers source and automated checks; it does not repeat the earlier live model experiments.
 
-## Unreleased approval fixes · 2026-12-12
+## 0.1.19 approval fixes · 2026-12-12
 
 Updated builds ignore blanket Shell and Bash grants. Session and saved command approvals match the complete execution preview and monitored repository snapshot. This also applies to verification and Docker. The separate repository-trust decision still supports future edits. Host commands can still exercise the logged-in user's authority.
 
@@ -22,7 +22,7 @@ bun test --timeout 30000
 bun run src/cli.tsx --provider mock
 ```
 
-The current Windows suite contains **1,227 passing tests and 9 skipped opt-in Docker integration tests across 155 files**. Sixteen startup regressions cover lazy package imports, blocked/failed MCP initialization, stable turn tool lists, queued initial prompts, pending-server cleanup and splash input/timer behavior. Forty process-consent/audit regressions cover explicit approval, reusable-grant rejection, bypass, PID/executable/tree changes, cancellation, raw stop commands, audit persistence/redaction and a native disposable child process. Eight thinking-disclosure regressions cover hidden rendering, streaming retention, selection, paging, terminal controls, keyboard bindings, resumed inspection and viewport accounting. Coverage includes 30 additional Shell/process/log/runtime regressions, 25 approval-scope/headless regressions, 43 memory-cache/streaming/compaction regressions, 27 context/model-capability regressions and the existing 35 verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
+The current Windows suite contains **1,235 passing tests and 9 skipped opt-in Docker integration tests across 155 files**. Sixteen startup regressions cover lazy package imports, blocked/failed MCP initialization, stable turn tool lists, queued initial prompts, pending-server cleanup and splash input/timer behavior. Forty process-consent/audit regressions cover explicit approval, reusable-grant rejection, bypass, PID/executable/tree changes, cancellation, raw stop commands, audit persistence/redaction and a native disposable child process. Eight thinking-disclosure regressions cover hidden rendering, streaming retention, selection, paging, terminal controls, keyboard bindings, resumed inspection and viewport accounting. Coverage includes 30 additional Shell/process/log/runtime regressions, 33 approval-scope/headless regressions, 43 memory-cache/streaming/compaction regressions, 27 context/model-capability regressions and the existing 35 verification/budget regressions. `verification-coverage.test.ts` covers per-file membership, monorepos, TypeScript inheritance/references, shell and hook edits, check-induced mutations, acceptance failures, and incomplete tracking. `execution-budget.test.ts` covers shared descendants/cycles/workflows, cost reservations and partial usage, deadlines, approval cleanup, retries, compaction, and settings validation. The CRLF end-to-end fixture now executes the edited function instead of checking the runtime version.
 
 The December maintenance update makes icon assertions use the active icon set. Set `FREECODE_ICONS=ascii|unicode|nerd` to select a mode; `TERM=dumb` selects ASCII unless overridden.
 

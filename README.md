@@ -2,7 +2,7 @@
 
 **Total freedom. No guesswork.**
 
-> **Release 0.1.18 (2026-12-10).** Adds background MCP startup, a shorter input-cancelled splash, lazy command loading, scoped approval choices, verified one-time Windows process-stop consent, redacted approval logs, explicit Shell identity and collapsed thinking. It retains the context, memory, verification, budget and opt-in Docker protections from earlier releases. ProcessStop is Windows-host-only; general host Shell permission still permits arbitrary code execution. See [HANDOVER.md](HANDOVER.md) for validation and limits.
+> **Release 0.1.19 (2026-12-12).** Saved approvals and repository trust are rechecked across running instances and before dispatch. Shell and verification approvals cover only the exact reviewed command and project snapshot. Old blanket Shell grants are ignored. Restart every freecode instance after upgrading. See [approval scopes](#approval-scopes) for details.
 
 freecode is a coding agent with adapters for cloud and local model providers. It offers an interactive REPL and headless/background runs, with file and shell tools, project checks, and a factual execution ledger. Verification depends on the available checks and their coverage.
 
@@ -280,7 +280,7 @@ Each provider attempt now logs a `request` event with the build version, provide
 
 ### Approval scopes
 
-**Source update after 0.1.18.** The published 0.1.18 CLI still has broad Shell approvals and caches saved grants. Restart every older instance with updated code to use the rules below. Old blanket Shell and Bash grants are ignored.
+**Changed in 0.1.19.** Version 0.1.18 and earlier can retain saved grants in running processes. Restart every older instance with updated code to use the rules below. Old blanket Shell and Bash grants are ignored.
 
 | Key | Shell and verification commands | Other eligible tools |
 | --- | --- | --- |
@@ -565,7 +565,7 @@ Retries use exponential backoff with jitter. `CLAUDE_DEBUG=1` writes verbose log
 
 ## Status
 
-Version **0.1.18** adds responsive startup, scoped approvals, explicit Shell identity, verified Windows process-stop consent, approval audit events and collapsed thinking to the earlier context, memory, usage, compaction, verification, budget and opt-in Docker protections. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
+Version **0.1.19** tightens saved approvals and command reuse. Version 0.1.18 added responsive startup, scoped approvals, explicit Shell identity, verified Windows process-stop consent, approval audit events and collapsed thinking to the earlier context, memory, usage, compaction, verification, budget and opt-in Docker protections. See [HANDOVER.md](HANDOVER.md) for the December 2026 source review and remaining work, [ROADMAP.md](ROADMAP.md) for deferred features, and `SPEC.md` for the design.
 
 **Working:** real providers — Anthropic, OpenAI-compat (OpenAI / GitHub Models / LM Studio / llama.cpp server / NVIDIA NIM / DeepSeek / OpenRouter), Gemini, and **Ollama**; plus an explicit `mock` provider for offline demos. Settings priority + JSONC + hot-reload, sessions and recovery, sub-agents, skills, plugins, parallel workflows, built-in tools + **MCP client** (stdio servers, tools loaded at startup), permission engine with interactive approval prompts, denylist, REPL with slash commands, themes, streaming tool execution, retries, **auto-compaction**, prompt caching, **per-model cost** estimation, friendly errors, headless/background modes, and a comprehensive automated test suite.
 
