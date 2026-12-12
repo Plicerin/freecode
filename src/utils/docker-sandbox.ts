@@ -1,16 +1,18 @@
-import { execFile, spawn, spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { existsSync, lstatSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { delimiter, isAbsolute, join, relative, resolve, sep } from "node:path";
+import { stageWorkspace, writeReviewPatch } from "./sandbox-copy";
 import { SandboxSchema, type SandboxConfig } from "../config/schema";
 
 type DockerConfig = Extract<SandboxConfig, { mode: "docker" }>;
+export interface SandboxReview { patch?: string; error?: string }
 export interface SandboxLaunch {
   file: string;
   args: string[];
   env: NodeJS.ProcessEnv;
-  stop(): Promise<void>;
+  stop(review?: boolean): Promise<SandboxReview>;
 }
 interface Invocation { signal?: AbortSignal; file: string; args: readonly string[]; shell?: boolean | string; cwd: string; projectRoot: string }
 interface DockerPlan { binary: string; prefix: string[]; create: string[]; name: string; directory: string; env: NodeJS.ProcessEnv }
@@ -47,7 +49,7 @@ function endpoint(): string {
   return `unix://${candidates.find((path) => existsSync(path)) ?? candidates[candidates.length - 1]}`;
 }
 
-function workspace(root: string, cwd: string): { root: string; cwd: string } {
+function workspace(root: string, cwd: string, bind: boolean): { root: string; cwd: string } {
   root = realpathSync(resolve(root)); cwd = realpathSync(resolve(cwd));
   if (!beneath(root, cwd)) throw new Error("Sandbox working directory must stay inside the project.");
   if (resolve(root, "..") === root || beneath(root, realpathSync(homedir())) || beneath(root, realpathSync(tmpdir()))) throw new Error("Sandbox workspace cannot be a filesystem root or include your home directory or system temporary directory.");
@@ -62,7 +64,7 @@ function workspace(root: string, cwd: string): { root: string; cwd: string } {
       if (entry.isDirectory()) walk(join(directory, entry.name));
     }
   };
-  walk(root);
+  if (bind) walk(root);
   return { root, cwd: "/workspace" + (relative(root, cwd) ? "/" + relative(root, cwd).split(sep).join("/") : "") };
 }
 
@@ -81,20 +83,26 @@ export function dockerCreateArguments(config: DockerConfig, root: string, cwd: s
   return ["create", "--name", name, "--label", "org.freecode.sandbox=true", "--pull=never", "--platform=linux", "--init", "--interactive", "--log-driver=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--network", config.network, "--memory", memory, "--memory-swap", memory, "--cpus", String(config.cpus), "--pids-limit", String(config.pidsLimit), "--ulimit", "nofile=1024:1024", "--user", `${uid}:${gid}`, "--tmpfs", `/tmp:rw,nosuid,nodev,size=${config.tmpMb}m,mode=1777`, "--mount", `type=bind,source=${root},target=/workspace,bind-recursive=disabled${config.workspace === "read-only" ? ",readonly" : ""}`, "--workdir", cwd, "--env-file", envFile, "--entrypoint", file, config.image, ...args];
 }
 
-function control(plan: DockerPlan, args: string[], signal?: AbortSignal): Promise<{ status: number; stdout: string; error?: Error | null }> {
+function control(plan: DockerPlan, args: string[], signal?: AbortSignal, timeout = 10000): Promise<{ status: number; stdout: string; error?: Error | null }> {
   return new Promise((done) => {
-    execFile(plan.binary, [...plan.prefix, ...args], { cwd: plan.directory, env: plan.env, shell: false, windowsHide: true, encoding: "utf8", timeout: 10000, maxBuffer: 1024 * 1024, signal }, (error, stdout) => done({ status: error ? 1 : 0, stdout, error }));
+    execFile(plan.binary, [...plan.prefix, ...args], { cwd: plan.directory, env: plan.env, shell: false, windowsHide: true, encoding: "utf8", timeout, maxBuffer: 1024 * 1024, signal }, (error, stdout) => done({ status: error ? 1 : 0, stdout, error }));
   });
 }
 
-function discard(plan: DockerPlan): Promise<void> {
-  return new Promise((done) => {
-    const child = spawn(plan.binary, [...plan.prefix, "rm", "--force", "--volumes", plan.name], { cwd: plan.directory, env: plan.env, shell: false, windowsHide: true, stdio: "ignore" });
-    let finished = false;
-    const finish = () => { if (finished) return; finished = true; clearTimeout(timer); active.delete(plan.name); rmSync(plan.directory, { recursive: true, force: true }); done(); };
-    const timer = setTimeout(() => { child.kill("SIGKILL"); finish(); }, 3000);
-    child.once("error", finish); child.once("close", finish);
-  });
+async function discard(plan: DockerPlan, review?: () => Promise<string | undefined>): Promise<SandboxReview> {
+  const result: SandboxReview = {};
+  try {
+    const removed = await control(plan, ["rm", "--force", "--volumes", plan.name], undefined, 3000);
+    if (removed.status !== 0) result.error = "Could not confirm Docker cleanup. Check the sandbox containers.";
+    else if (review) result.patch = await review();
+  } catch (error) {
+    result.error = "Cannot export sandbox changes. No changes were applied. " + String(error);
+  } finally {
+    active.delete(plan.name);
+    try { rmSync(plan.directory, { recursive: true, force: true }); }
+    catch { result.error = "Could not remove the private sandbox directory. Check " + plan.directory; }
+  }
+  return result;
 }
 
 // Best-effort cleanup on ordinary process exit. An OS crash/daemon outage still
@@ -112,7 +120,7 @@ export async function prepareDockerSandbox(configValue: SandboxConfig, invocatio
   invocation.signal?.throwIfAborted();
   const config = SandboxSchema.parse(configValue);
   if (config.mode !== "docker") throw new Error("Docker sandbox configuration is required.");
-  const locations = workspace(invocation.projectRoot, invocation.cwd);
+  const locations = workspace(invocation.projectRoot, invocation.cwd, config.workspaceSource === "bind");
   const binary = dockerExecutable(config.dockerPath, locations.root);
   const directory = mkdtempSync(join(tmpdir(), "freecode-sandbox-"));
   const plan: DockerPlan = { binary, prefix: ["--host", endpoint(), "--config", directory], create: [], name: `freecode-${randomUUID()}`, directory, env: Object.fromEntries(Object.entries(controlEnv).filter(([key]) => !/^(DOCKER_|HTTP_PROXY$|HTTPS_PROXY$|ALL_PROXY$|NO_PROXY$)/i.test(key))) };
@@ -136,7 +144,12 @@ export async function prepareDockerSandbox(configValue: SandboxConfig, invocatio
     let file = invocation.file, args = [...invocation.args];
     if (invocation.shell) { if (invocation.shell !== true) throw new Error("Custom host shells are unsupported in Docker sandbox mode."); args = ["-c", file]; file = "/bin/sh"; }
     const mapped = (value: string): string => isAbsolute(value) && beneath(locations.root, resolve(value)) ? "/workspace/" + relative(locations.root, resolve(value)).split(sep).join("/") : value;
-    plan.create = dockerCreateArguments(config, locations.root, locations.cwd, plan.name, envFile, mapped(file), args.map(mapped));
+    const copy = config.workspaceSource === "copy"
+      ? await stageWorkspace(locations.root, directory, realpathSync(invocation.cwd), invocation.signal)
+      : undefined;
+    const mount = copy?.directory ?? locations.root;
+    if (/[\r\n,"]/.test(mount)) throw new Error("Unsupported Docker workspace mount path.");
+    plan.create = dockerCreateArguments(config, mount, locations.cwd, plan.name, envFile, mapped(file), args.map(mapped));
     invocation.signal?.throwIfAborted();
     active.set(plan.name, plan);
     const result = await control(plan, plan.create, invocation.signal);
@@ -145,7 +158,8 @@ export async function prepareDockerSandbox(configValue: SandboxConfig, invocatio
       throw new Error("Docker sandbox creation failed; no host command ran. Check engine support, image, workspace permissions, and resource limits.");
     }
     invocation.signal?.throwIfAborted();
-    let stopping: Promise<void> | undefined;
-    return { file: binary, args: [...plan.prefix, "start", "--attach", "--interactive", plan.name], env: plan.env, stop: () => stopping ??= discard(plan) };
+    const review = copy && config.workspace === "read-write" ? () => writeReviewPatch(copy, invocation.signal) : undefined;
+    let stopping: Promise<SandboxReview> | undefined;
+    return { file: binary, args: [...plan.prefix, "start", "--attach", "--interactive", plan.name], env: plan.env, stop: (exportChanges) => stopping ??= discard(plan, exportChanges ? review : undefined) };
   } catch (error) { if (active.has(plan.name)) await discard(plan); else rmSync(directory, { recursive: true, force: true }); invocation.signal?.throwIfAborted(); throw error; }
 }

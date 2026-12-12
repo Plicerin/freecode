@@ -85,6 +85,7 @@ export const SandboxSchema = z.discriminatedUnion("mode", [
     mode: z.literal("docker"),
     image: z.string().regex(/^(?:[a-zA-Z0-9][a-zA-Z0-9._/:\-]*@)?sha256:[a-f0-9]{64}$/, "Use a cached immutable image ID or repository digest"),
     network: z.enum(["none", "bridge"]).default("none"),
+    workspaceSource: z.enum(["copy", "bind"]).default("copy"),
     workspace: z.enum(["read-write", "read-only"]).default("read-write"),
     memoryMb: z.number().int().min(64).max(32768).default(1024),
     cpus: z.number().min(0.1).max(32).default(2),

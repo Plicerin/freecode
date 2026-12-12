@@ -3,7 +3,7 @@ import { createDeadline } from "../utils/abort";
 import { closeSync, readFileSync } from "node:fs";
 import { resolve } from "node:path";
 import { z } from "zod";
-import { spawnSubprocess, terminateSubprocess, type SubprocessPolicy } from "../utils/subprocess";
+import { sandboxResult, spawnSubprocess, terminateSubprocess, type SubprocessPolicy } from "../utils/subprocess";
 import { shellIdentity, prepareShellCommand, isDotnetGuiLaunch } from "./shell-contract";
 import { createShellLog } from "./shell-logs";
 export { normalizeForPowerShell, defaultWindowsShell } from "./shell-contract";
@@ -252,7 +252,7 @@ export function createShellTool(opts: BashToolOptions = {}): Tool<z.infer<typeof
       let child: ChildProcess;
       try {
         const inv = spawnArgs(args.command, opts.shellPath, ctx.subprocess);
-        child = await spawnSubprocess(inv.file, inv.args, { shell: inv.useShell, cwd: args.cwd ?? ctx.cwd, env: args.env, policy: ctx.subprocess, beforeStart: ctx.beforeSubprocessStart, signal: watch.signal, stdio: ["ignore", "pipe", "pipe"] });
+        child = await spawnSubprocess(inv.file, inv.args, { shell: inv.useShell, cwd: args.cwd ?? ctx.cwd, env: args.env, policy: ctx.subprocess, reviewChanges: true, beforeStart: ctx.beforeSubprocessStart, signal: watch.signal, stdio: ["ignore", "pipe", "pipe"] });
       } catch (error) { watch.clear(); return { ok: false, output: "", error: watch.timedOut() ? `Command timed out after ${timeoutMs}ms during sandbox startup.` : String((error as Error).message ?? error) }; }
       return new Promise((resolve) => {
         let stdout = "", stderr = "", stdoutBytes = 0, stderrBytes = 0;
@@ -274,9 +274,12 @@ export function createShellTool(opts: BashToolOptions = {}): Tool<z.infer<typeof
         child.stdout?.on("data", (buf: Buffer) => { stdoutBytes += buf.length; if (stdoutBytes <= maxOutput) stdout += buf.toString("utf8"); });
         child.stderr?.on("data", (buf: Buffer) => { stderrBytes += buf.length; if (stderrBytes <= maxOutput) stderr += buf.toString("utf8"); });
         child.on("error", (error) => settle({ ok: false, output: stdout, error: error.message + (stderr ? `\n${stderr}` : "") }));
-        child.on("close", (code) => {
+        child.on("close", async (code) => {
+          const review = await sandboxResult(child);
           if (watch.signal.aborted) return settle({ ok: false, output: stdout, error: abortedMessage() + (stderr ? `\n${stderr}` : "") });
-          settle({ ok: code === 0, output: stdout + (stderr ? `\n[stderr]\n${stderr}` : ""), error: code === 0 ? undefined : `exit code ${code}`, metadata: { exitCode: code, stdoutBytes, stderrBytes, truncated: stdoutBytes > maxOutput || stderrBytes > maxOutput } });
+          if (review.error) return settle({ ok: false, output: stdout, error: review.error });
+          const notice = review.patch ? "[Isolated workspace] Host unchanged. Review the patch before applying it manually: " + review.patch + "\n" : "";
+          settle({ ok: code === 0, output: notice + stdout + (stderr ? `\n[stderr]\n${stderr}` : ""), error: code === 0 ? undefined : `exit code ${code}`, metadata: { ...(review.patch ? { reviewPatch: review.patch } : {}), exitCode: code, stdoutBytes, stderrBytes, truncated: stdoutBytes > maxOutput || stderrBytes > maxOutput } });
         });
       });
     },

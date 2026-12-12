@@ -170,7 +170,18 @@ export async function executionApproval(command: string, cwd: string, security: 
   const guards: Array<() => boolean> = [];
   const guard = (valid: () => boolean) => { guards.push(valid); };
   if (!await (security.trust ?? defaultRepositoryTrust).authorize(identity, auditedPrompt(security.promptUser, security.permission.audit), signal, guard)) throw new Error("Repository trust was denied; command did not run.");
-  const request = createApprovalRequest(security.toolName ?? "Shell", { command, execution, shell: execution.shell, cwd: actual, repository: identity.root, fingerprint: identity.fingerprint, packageScripts: identity.scripts, subprocess: security.subprocess ?? {}, sandboxBoundary: security.subprocess?.sandbox?.mode === "docker" ? { hostWorkspace: identity.root, containerWorkspace: "/workspace", shell: "/bin/sh (Linux)", policy: security.subprocess.sandbox, backgroundShell: "unavailable" } : "off: host execution", arguments: argumentsSnapshot }, "confirm", actual, signal);
+  const sandbox = security.subprocess?.sandbox;
+  const sandboxBoundary = sandbox?.mode === "docker" ? {
+    hostWorkspace: identity.root,
+    containerWorkspace: "/workspace",
+    exposure: sandbox.workspaceSource === "bind"
+      ? "Entire project including ignored files and credentials. " + (sandbox.workspace === "read-only" ? "Read-only mount." : "Changes affect the host directly.")
+      : "Filtered temporary copy. No automatic host changes.",
+    shell: "/bin/sh (Linux)",
+    policy: sandbox,
+    backgroundShell: "unavailable",
+  } : "off: host execution";
+  const request = createApprovalRequest(security.toolName ?? "Shell", { command, execution, shell: execution.shell, cwd: actual, repository: identity.root, fingerprint: identity.fingerprint, packageScripts: identity.scripts, subprocess: security.subprocess ?? {}, sandboxBoundary, arguments: argumentsSnapshot }, "confirm", actual, signal);
   const decision = await abortable(security.permission.decide(request, security.promptUser, guard), signal);
   if (decision === "deny") { security.permission.rememberDenied(request); throw new Error("Execution command approval was denied; command did not run."); }
   return { valid: async () => {

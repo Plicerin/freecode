@@ -23,10 +23,18 @@ beforeAll(async () => {
   const result = await command([join(root, "build.mjs")], { ...cleanEnv(), FREECODE_BUILD_OUTDIR: dist });
   expect(result.status).toBe(0); expect(existsSync(cli)).toBe(true);
 }, 30000);
-afterAll(() => {
+afterAll(async () => {
   const target = resolve(scratch);
   if (dirname(target) !== resolve(cache) || !target.split(/[\\/]/).at(-1)?.startsWith("freecode-startup-")) throw new Error("Unsafe generated startup fixture cleanup.");
-  rmSync(target, { recursive: true, force: true });
+  // Windows can briefly retain the generated bundle after the child exits.
+  for (let attempt = 0; ; attempt++) {
+    try { rmSync(target, { recursive: true, force: true }); return; }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code ?? "";
+      if (process.platform !== "win32" || !["EBUSY", "EPERM", "ENOTEMPTY"].includes(code) || attempt >= 40) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }
 });
 
 function setup() {

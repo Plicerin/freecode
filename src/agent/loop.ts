@@ -137,7 +137,7 @@ async function runAgentLoopInner(opts: AgentLoopOptions): Promise<{ turns: numbe
     ...history,
     { role: "user", content: opts.prompt, ...(opts.images?.length ? { images: opts.images } : {}) },
   ];
-  const sandboxNote = opts.subprocess?.sandbox?.mode === "docker" ? `\n\nShell commands, checks, and hooks run in a Linux Docker sandbox (${opts.subprocess.sandbox.image}), using /bin/sh. The host project is /workspace inside the container. Use Linux syntax and project-relative paths, not host Windows paths or PowerShell. Network: ${opts.subprocess.sandbox.network}. Workspace: ${opts.subprocess.sandbox.workspace}. Background Shell is unavailable. A failed sandbox must never be retried through a host command.` : "";
+  const sandboxNote = opts.subprocess?.sandbox?.mode === "docker" ? `\n\nShell commands, checks, and hooks run in a Linux Docker sandbox (${opts.subprocess.sandbox.image}), using /bin/sh. ${opts.subprocess.sandbox.workspaceSource === "bind" ? "The host project is mounted at /workspace." : "/workspace is a fresh filtered copy. Shell edits never update the host automatically. Use file tools for persistent edits."} Use Linux syntax and project-relative paths, not host Windows paths or PowerShell. Network: ${opts.subprocess.sandbox.network}. Workspace: ${opts.subprocess.sandbox.workspace}. Background Shell is unavailable. A failed sandbox must never be retried through a host command.` : "";
   const definitions = tools.map((tool) => ({ name: tool.name, description: tool.description, schema: tool.schema as never, permission: tool.permission, parameters: tool.parameters }));
   let sys = "";
   const limitedSections = new Set<string>();

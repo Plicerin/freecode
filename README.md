@@ -356,6 +356,8 @@ With sandbox mode off, these controls do not restrict filesystem or network acce
 
 ## Docker sandbox
 
+> **Unreleased change after `0.1.19`.** Docker now stages a filtered project copy by default, including for existing Docker settings. Published `0.1.19` mounts the full project. Upgrade to a build with this change before relying on copy isolation.
+
 Set `subprocess.sandbox.mode` to `docker` in **user** settings to run Shell, verification, hooks, and stdio MCP servers in Linux containers. Omission or `{ "mode": "off" }` retains host execution. Container mode is opt-in and stays enforced even in permission `bypass`; repository trust and command approval remain independent gates in manual/auto mode. Startup errors never retry a command on the host.
 
 Install a current Docker Engine or Docker Desktop using Linux containers, with a running **local** engine, seccomp, and working memory/swap, CPU, and PID limits. Docker must be on an absolute PATH entry outside the project, or specified by an absolute user `dockerPath`. Remote contexts/`DOCKER_HOST` are not used. A private Docker configuration directory prevents ambient contexts, proxies, and registry credentials from changing the launch. freecode does not install Docker, pull images, or build images automatically.
@@ -376,6 +378,7 @@ Use the printed `sha256:...` value in settings (the all-zero value below is a pl
       "mode": "docker",
       "image": "sha256:0000000000000000000000000000000000000000000000000000000000000000",
       "network": "none",
+      "workspaceSource": "copy",
       "workspace": "read-write",
       "memoryMb": 1024,
       "cpus": 2,
@@ -390,9 +393,31 @@ Image IDs and `repository@sha256:...` digests are accepted; mutable tags are ref
 
 Each managed command gets a fresh container with a read-only root filesystem, no added capabilities, `no-new-privileges`, the engine's seccomp filter, an unprivileged numeric user, an init process, bounded `/tmp`, and the declared CPU/memory/PID ceilings. Docker daemon log storage is disabled; freecode captures bounded output. Network defaults to `none`; explicit user `bridge` enables ordinary container networking, including access that may reach the local network. This is not a domain allowlist.
 
-The **entire selected project** is bind-mounted at `/workspace`; nested command directories map below it. No host home, Docker socket, SSH agent, or extra read/write roots are mounted. Submounts are disabled. Host sockets/FIFOs/devices and existing symlinks/junctions escaping the workspace are refused, with a 250,000-entry safety-inventory ceiling. Filesystem/home/temporary-directory roots and ambiguous mount paths are refused. Current-user workspace permissions must allow the container user to access it. Host absolute paths embedded in shell text are not rewritten; use Linux syntax and project-relative paths. Direct MCP argument paths within the project are mapped to `/workspace`.
+### Workspace access and reviewing edits
 
-The container can read **all project contents, including `.env`, `.git`, credentials, and ignored files in that directory**. With `read-write`, it can modify/delete those contents. Use a clean checkout without secrets or choose `read-only`; workspace writes have no disk quota. These settings govern subprocesses. Built-in file/web tools and provider calls run in the host agent and retain their own permission/endpoint policies. Images and the Docker runtime remain part of the trusted computing base; container isolation is not a guarantee against kernel/runtime exploits.
+`workspaceSource` controls which files the container sees. `workspace` controls whether the container may write to that view.
+
+- **`copy` (default)** creates a fresh temporary `/workspace` for each process. A running MCP server keeps its starting copy until it exits. Shell, verification and hooks do not share edits across launches. Dependencies such as `node_modules` must come from the image or be installed within the same invocation. Use freecode's file tools for persistent project edits.
+- **`bind` (explicit opt-in)** exposes the entire selected project directly, including `.git`, ignored files and credentials. With `read-write`, a command can overwrite or delete host files immediately. Use only with a trusted, clean project. The launcher refuses host sockets, pipes, devices and links escaping a direct mount.
+- **`read-only`** prevents workspace writes in either mode. It does not hide files. The default `read-write` lets commands write inside their workspace.
+
+Copy mode omits Git metadata, `.freecode`, common credential paths such as `.env*` and private keys, dependency and cache directories, links, and special files. It reads nested `.gitignore` rules and an ordinary local `.git/info/exclude` file. It does not consult global Git settings, parent repositories or linked worktree metadata. **Keep secrets out of source files.** Filename filters cannot detect embedded credentials or every custom secret name. Add private paths to the project's `.gitignore` before starting. Excluded working directories, unreadable inputs and excessive inventories fail closed. Copies allow up to 10,000 files, 64 MiB of file content, 256 KiB of ignore rules and 250,000 directory entries. There is no disk quota on subsequent workspace writes.
+
+After a successful foreground Shell command changes eligible text files in a writable copy, freecode reports a private temporary `changes.patch` path. The host project stays unchanged. Open the patch as text and review every change, including deletions. From the host project root, replace the example path with the reported path and run the check.
+
+```sh
+git apply --check "/path/to/changes.patch"
+```
+
+If the check succeeds and you approve the edits, apply them yourself.
+
+```sh
+git apply "/path/to/changes.patch"
+```
+
+If the check fails, resolve the conflict before applying anything. Delete the temporary patch after review. It may contain private project text. Export covers UTF-8 text additions, edits and deletions with simple paths, up to 100 changed files, 1 MiB of combined old and new content per file and 2 MiB of patch output. It does not preserve file permissions or empty directories. Filtered paths stay excluded. Unsupported binary changes, unsafe paths, excessive diff work or unconfirmed container removal can prevent export. Failed or cancelled commands, verification, hooks and MCP do not export patches.
+
+Nested working directories map below `/workspace`. Use Linux syntax and project-relative paths in Shell commands. Direct project paths in MCP arguments map to `/workspace`. No extra host roots, Docker socket or SSH agent are mounted. The image and Docker runtime must be trusted. Built-in file and web tools and provider calls run in the host agent under their own policies.
 
 Only explicitly forwarded environment variables and portable locale/terminal settings enter the container; host PATH/home/startup variables are not copied by default. Container HOME/TMPDIR are `/tmp`. Credential forwarding remains an explicit opt-in. Newlines/NUL in Docker environment values are refused.
 
@@ -400,7 +425,7 @@ Sandbox setup is asynchronous and counts toward foreground deadlines. Cancellati
 
 Cleanup is best effort during daemon outages, forced termination, or OS crashes. Inspect leftovers with `docker ps -a --filter label=org.freecode.sandbox=true`, review them, and remove individual containers with `docker rm -f <container-id>`. Container creation never executes the project command; only a successful, still-authorized launch starts it. No native Windows AppContainer or macOS/Linux native backend is included.
 
-Policy/failure tests run everywhere. Nine real containment tests in `tests/docker-sandbox.integration.test.ts` are opt-in locally and required by the Docker CI job: set `FREECODE_SANDBOX_INTEGRATION=1` and `FREECODE_SANDBOX_IMAGE` to a cached immutable Node image ID, then run that file. When explicitly enabled, missing Docker/image/kernel support fails the tests instead of skipping. The local Windows machine used for this change has no Docker installation. All nine live containment tests and the no-leftover-container check passed in [Ubuntu Docker CI](https://github.com/Plicerin/freecode/actions/runs/48357192944); Windows/macOS Docker validation remains open.
+Portable tests cover filtering, copy cleanup, patch review and the launcher. The Ubuntu Docker job explicitly enables the ten live containment tests in `tests/docker-sandbox.integration.test.ts` and checks for leftover containers. For a local live run, set `FREECODE_SANDBOX_INTEGRATION=1` and `FREECODE_SANDBOX_IMAGE` to a cached immutable Node image ID or digest and run `bun test tests/docker-sandbox.integration.test.ts --timeout 60000`. Missing prerequisites fail an explicitly enabled run.
 
 The launcher follows Docker's documented [container security/resource flags](https://docs.docker.com/reference/cli/docker/container/run/) and [nonrecursive bind-mount semantics](https://docs.docker.com/engine/storage/bind-mounts/).
 
@@ -493,9 +518,11 @@ Use `/scan` to discover Ollama and llama-server endpoints, pick a server and mod
 
 ## Development checks
 
-Use Bun 1.3.13, matching CI. The local suite result is 1,034 passed and 9 Docker integration tests skipped across 147 files; run `bun test --timeout 30000` and `bun run typecheck`. CI also runs `bun audit`. The hardening update moves Zod to 4 and `diff` to 8, uses Zod's native JSON Schema conversion, removes unused gRPC/protobuf dependencies, and resolves patched development dependencies. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
+Use Bun 1.3.13, matching CI. Run `bun install --frozen-lockfile`, `bun audit`, `bun test --timeout 30000` and `bun run typecheck`. The hardening update moves Zod to 4 and `diff` to 8, uses Zod's native JSON Schema conversion, removes unused gRPC/protobuf dependencies, and resolves patched development dependencies. UI assertions use the active icon map. `FREECODE_ICONS=ascii|unicode|nerd` selects a mode, and `TERM=dumb` selects ASCII by default.
 
-CI runs on Ubuntu. Windows/macOS CI coverage and keyboard-driven REPL integration tests remain open.
+Ubuntu runs the full suite, typecheck, dependency audit, packed Node 20/22 checks and the live Docker job. The Windows job covers native process consent, PowerShell, subprocesses, approvals, startup and portable sandbox behavior. It times fixture startup, identity inspection, the recheck and stop, and exit separately. macOS and live Windows Docker coverage remain open.
+
+CI pins actions to commit SHAs and disables checkout credential persistence. The [Docker test image](.github/docker/Dockerfile) is pinned by digest. [Dependabot](.github/dependabot.yml) checks both sets of pins weekly. Review upstream changes and the new digest before merging an update.
 
 ## Performance ledger — racing the ghost
 

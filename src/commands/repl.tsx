@@ -1653,7 +1653,7 @@ export function Repl({ flags, resumeId, initialPrompt, extraTools, mcpStatus, mc
           `  model        ${model}`,
           `  runtime      bun ${(globalThis as { Bun?: { version?: string } }).Bun?.version ?? "?"}`,
           `  verifyMode   ${config.verifyMode}`,
-          `  sandbox      ${config.subprocess?.sandbox?.mode === "docker" ? `Docker / ${config.subprocess.sandbox.image} / network ${config.subprocess.sandbox.network}` : "off (host subprocesses)"}`,
+          `  sandbox      ${config.subprocess?.sandbox?.mode === "docker" ? `Docker / ${config.subprocess.sandbox.image} / network ${config.subprocess.sandbox.network} / workspace ${config.subprocess.sandbox.workspaceSource} ${config.subprocess.sandbox.workspace}` : "off (host subprocesses)"}`,
         ];
         setMessages((prev) => [...prev, { id: `s-${Date.now()}`, role: "system", text: lines.join("\n") }]);
         break;

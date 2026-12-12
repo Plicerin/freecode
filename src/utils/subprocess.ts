@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess, type SpawnOptions } from "node:child_process";
 import { join } from "node:path";
 import type { SandboxConfig } from "../config/schema";
-import { prepareDockerSandbox, type SandboxLaunch } from "./docker-sandbox";
+import { prepareDockerSandbox, type SandboxLaunch, type SandboxReview } from "./docker-sandbox";
 
 export interface SubprocessPolicy { inheritEnv?: string[]; timeoutMs?: number; sandbox?: SandboxConfig; /** Host-selected runtime root, never loaded from settings. */ projectRoot?: string }
 const BASE_ENV = new Set(["PATH", "PATHEXT", "SYSTEMROOT", "WINDIR", "COMSPEC", "TEMP", "TMP", "TMPDIR", "HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "PROGRAMFILES", "PROGRAMW6432", "LANG", "LC_ALL", "LC_CTYPE", "TERM", "COLORTERM", "NO_COLOR", "FORCE_COLOR", "TZ", "USER", "USERNAME", "LOGNAME", "OS", "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE"]);
@@ -22,6 +22,11 @@ export function subprocessEnv(overrides: NodeJS.ProcessEnv = {}, policy: Subproc
 const stopping = new WeakMap<ChildProcess, Promise<void>>();
 const grouped = new WeakSet<ChildProcess>();
 const sandboxes = new WeakMap<ChildProcess, SandboxLaunch>();
+
+/** Wait for the same idempotent cleanup started by the close listener. */
+export async function sandboxResult(child: ChildProcess): Promise<SandboxReview> {
+  return await sandboxes.get(child)?.stop() ?? {};
+}
 
 /** Kill the owned process group on Unix, or the complete process tree on Windows.
  * Escaped/new-session descendants still require an OS sandbox to contain. */
@@ -53,8 +58,8 @@ export function terminateSubprocess(child: ChildProcess): Promise<void> {
   return result;
 }
 
-export async function spawnSubprocess(file: string, args: readonly string[], options: SpawnOptions & { policy?: SubprocessPolicy; beforeStart?: () => Promise<void> } = {}): Promise<ChildProcess> {
-  const { signal, policy, beforeStart, ...rest } = options;
+export async function spawnSubprocess(file: string, args: readonly string[], options: SpawnOptions & { policy?: SubprocessPolicy; reviewChanges?: boolean; beforeStart?: () => Promise<void> } = {}): Promise<ChildProcess> {
+  const { signal, policy, reviewChanges, beforeStart, ...rest } = options;
   signal?.throwIfAborted();
   let sandbox: SandboxLaunch | undefined;
   let env = subprocessEnv(options.env, policy);
@@ -75,7 +80,7 @@ export async function spawnSubprocess(file: string, args: readonly string[], opt
   // before an async caller can install its own listener.
   const ready = new Promise<void>((done, fail) => { child.once("spawn", () => done()); child.once("error", fail); });
   child.on("error", () => {});
-  if (sandbox) { const owned = sandbox; sandboxes.set(child, owned); child.once("close", () => { void owned.stop(); }); }
+  if (sandbox) { const owned = sandbox; sandboxes.set(child, owned); child.once("close", (code) => { void owned.stop(reviewChanges && code === 0 && !signal?.aborted); }); }
   if (process.platform !== "win32") grouped.add(child);
   const abort = () => { void terminateSubprocess(child); };
   if (signal) {

@@ -1,8 +1,7 @@
 import { test, expect } from "bun:test";
-import { existsSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
-import { spawnSync } from "node:child_process";
+import { existsSync, readFileSync, realpathSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, unlinkSync, rmdirSync } from "node:fs";
 import { tmpdir, homedir } from "node:os";
-import { join } from "node:path";
+import { join, basename, dirname } from "node:path";
 import { SandboxSchema } from "../src/config/schema";
 import { loadJsoncSettings } from "../src/config/settings-jsonc";
 import { dockerCreateArguments, dockerExecutable, prepareDockerSandbox, requireDockerCapabilities } from "../src/utils/docker-sandbox";
@@ -23,14 +22,14 @@ const project = () => mkdtempSync(join(tmpdir(), "freecode-sandbox-test-"));
 
 test("sandbox settings default to offline bounded isolation and require immutable images", () => {
   const value = SandboxSchema.parse({ mode: "docker", image });
-  expect(value).toMatchObject({ network: "none", workspace: "read-write", memoryMb: 1024, cpus: 2, pidsLimit: 128, tmpMb: 128 });
+  expect(value).toMatchObject({ network: "none", workspaceSource: "copy", workspace: "read-write", memoryMb: 1024, cpus: 2, pidsLimit: 128, tmpMb: 128 });
   for (const image of ["node:latest", "node:22", "--privileged", "sha256:bad"]) expect(SandboxSchema.safeParse({ mode: "docker", image }).success).toBe(false);
   expect(SandboxSchema.safeParse({ mode: "docker", image: "node@" + image }).success).toBe(true);
 });
 
 test("unknown modes, mounts, bypass flags, and invalid resource limits fail closed", () => {
   const file = join(project(), "settings.json");
-  for (const sandbox of [{ mode: "automatic" }, { mode: "off", image }, { mode: "docker", image, mounts: ["/"] }, { mode: "docker", image, network: "host" }, { mode: "docker", image, privileged: true }, { mode: "docker", image, memoryMb: 0 }, { mode: "docker", image, pidsLimit: -1 }, { mode: "docker", image, cpus: 0 }]) {
+  for (const sandbox of [{ mode: "automatic" }, { mode: "off", image }, { mode: "docker", image, workspaceSource: "all" }, { mode: "docker", image, mounts: ["/"] }, { mode: "docker", image, network: "host" }, { mode: "docker", image, privileged: true }, { mode: "docker", image, memoryMb: 0 }, { mode: "docker", image, pidsLimit: -1 }, { mode: "docker", image, cpus: 0 }]) {
     writeFileSync(file, JSON.stringify({ subprocess: { sandbox } }));
     expect(() => loadJsoncSettings(file)).toThrow(/Refusing/);
   }
@@ -78,10 +77,10 @@ test("working-directory escapes and overbroad workspace roots are rejected", asy
   await expect(run(homedir(), homedir())).rejects.toThrow(/home directory/);
 });
 
-test("escaping symlinks and Windows junctions are refused before Docker control execution", async () => {
+test("direct bind escaping symlinks and Windows junctions are refused before Docker control execution", async () => {
   const cwd = project(), outside = project(); mkdirSync(join(outside, "private"));
   symlinkSync(outside, join(cwd, "escape"), process.platform === "win32" ? "junction" : "dir");
-  await expect(prepareDockerSandbox(configured(), { file: "node", args: ["-v"], cwd, projectRoot: cwd }, {}, subprocessEnv())).rejects.toThrow(/symbolic link.*outside/);
+  await expect(prepareDockerSandbox(SandboxSchema.parse({ ...configured(), workspaceSource: "bind" }), { file: "node", args: ["-v"], cwd, projectRoot: cwd }, {}, subprocessEnv())).rejects.toThrow(/symbolic link.*outside/);
 });
 
 test("sandboxed shell invocation uses Linux syntax unchanged on every host", () => {
@@ -121,38 +120,74 @@ test("sandboxed background execution is refused rather than running on the host"
 test("approval previews include the actual host/container boundary and limits", async () => {
   const cwd = project(); let preview = "";
   await expect(executionApproval("node -v", cwd, { permission: createPermissionEngine("auto", { cwd }), trust: new RepositoryTrust(join(project(), "trust.json")), subprocess: { sandbox: configured() }, promptUser: (request) => { if (request.tool === "RepositoryTrust") return "allow"; preview = request.argsSummary; return "deny"; } })).rejects.toThrow(/approval was denied/);
-  expect(JSON.parse(preview).sandboxBoundary).toMatchObject({ hostWorkspace: cwd, containerWorkspace: "/workspace", shell: "/bin/sh (Linux)", policy: { image, network: "none", memoryMb: 1024, pidsLimit: 128 } });
+  expect(JSON.parse(preview).sandboxBoundary).toMatchObject({ hostWorkspace: cwd, containerWorkspace: "/workspace", shell: "/bin/sh (Linux)", policy: { image, workspaceSource: "copy", network: "none", memoryMb: 1024, pidsLimit: 128 } });
 });
+
+async function withDockerFixture(name: "slow-docker" | "review-docker", run: (binary: string) => Promise<void>) {
+  const tools = mkdtempSync(join(tmpdir(), "freecode-docker-fixture-"));
+  const binary = join(tools, process.platform === "win32" ? name + ".exe" : name);
+  try {
+    const compiled = Bun.spawn([process.execPath, "build", "--compile", join(import.meta.dir, "fixtures", name + ".ts"), "--outfile", binary], { stderr: "pipe" });
+    const timeout = setTimeout(() => compiled.kill(), 30000);
+    try {
+      const [status, error] = await Promise.all([compiled.exited, new Response(compiled.stderr).text()]);
+      if (status !== 0) throw new Error("Docker fixture failed to compile: " + error);
+    } finally { clearTimeout(timeout); }
+    await run(binary);
+  } finally {
+    await removeBinary(binary);
+    rmdirSync(tools);
+  }
+}
+
+test("Shell exports changes only after confirmed container removal and cleans up the staged tree", async () => {
+  await withDockerFixture("review-docker", async (binary) => {
+    const cwd = project();
+    const sandbox = SandboxSchema.parse({ mode: "docker", image, dockerPath: binary });
+    writeFileSync(join(cwd, ".env"), "private");
+    writeFileSync(join(cwd, "source.txt"), "original\n");
+    const run = () => createBashTool().run({ command: "echo fixture" }, { cwd, subprocess: { sandbox } });
+    const success = await run();
+    expect(success.error).toBeUndefined();
+    expect(success.ok).toBe(true);
+    const patch = String(success.metadata?.reviewPatch);
+    expect(readFileSync(patch, "utf8")).toContain("+changed");
+    expect(readFileSync(join(cwd, "source.txt"), "utf8")).toBe("original\n");
+    expect(existsSync(success.output.trim().split("\n").at(-1)!)).toBe(false);
+    if (realpathSync(dirname(dirname(patch))) !== realpathSync(tmpdir()) || !basename(dirname(patch)).startsWith("freecode-review-") || basename(patch) !== "changes.patch") throw new Error("Unexpected patch path");
+    unlinkSync(patch); rmdirSync(dirname(patch));
+    writeFileSync(join(cwd, "fail-cleanup"), "");
+    const failed = await run();
+    expect(failed.ok).toBe(false);
+    expect(failed.error).toContain("confirm Docker cleanup");
+    expect(failed.metadata?.reviewPatch).toBeUndefined();
+  });
+}, 60000);
 
 test("verification deadline includes asynchronous sandbox startup", async () => {
   const cwd = project();
-  const tools = mkdtempSync(join(tmpdir(), "freecode-slow-docker-"));
-  const binary = join(tools, process.platform === "win32" ? "slow-docker.exe" : "slow-docker");
-  try {
-    // A real standalone executable holds startup open. An invalid Bun command
-    // can exit before a 1ms deadline on Linux and never exercise cancellation.
-    const compiled = spawnSync(process.execPath, ["build", "--compile", join(import.meta.dir, "fixtures", "slow-docker.ts"), "--outfile", binary], { encoding: "utf8", timeout: 30000 });
-    if (compiled.error || compiled.status !== 0) throw new Error(`Slow Docker fixture failed to compile: ${compiled.error ?? compiled.stderr}`);
+  await withDockerFixture("slow-docker", async (binary) => {
     const sandbox = SandboxSchema.parse({ mode: "docker", image, dockerPath: binary });
     const started = Date.now();
     const result = await runVerify({ source: "config", commands: ["echo NEVER_RUN"] }, cwd, undefined, undefined, { permission: createPermissionEngine("bypass"), promptUser: () => "deny", subprocess: { sandbox, timeoutMs: 50 } });
     expect(result.ok).toBe(false); expect(result.output).toContain("timed out");
     expect(Date.now() - started).toBeLessThan(5000);
-  } finally {
-    // On Windows execFile's abort callback can precede executable-handle release.
-    // Keep the deadline assertion above strict; only bounded fixture cleanup waits.
-    const cleanupDeadline = Date.now() + 5000;
-    while (existsSync(binary)) {
-      try { unlinkSync(binary); }
-      catch (error) {
-        const code = (error as NodeJS.ErrnoException).code;
-        if (process.platform !== "win32" || !["EPERM", "EBUSY"].includes(code ?? "") || Date.now() >= cleanupDeadline) throw error;
-        await new Promise((resolve) => setTimeout(resolve, 25));
-      }
-    }
-    rmdirSync(tools);
-  }
+  });
 }, 60000);
+
+async function removeBinary(binary: string) {
+  // On Windows execFile's abort callback can precede executable-handle release.
+  // Keep the deadline assertion above strict; only bounded fixture cleanup waits.
+  const cleanupDeadline = Date.now() + 5000;
+  while (existsSync(binary)) {
+    try { unlinkSync(binary); }
+    catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (process.platform !== "win32" || !["EPERM", "EBUSY"].includes(code ?? "") || Date.now() >= cleanupDeadline) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 25));
+    }
+  }
+}
 
 test("closing MCP while its sandbox is starting cancels startup", async () => {
   const client = new McpClient({ name: "cancel-start", command: "node", args: ["-v"], cwd: project(), subprocess: { sandbox: configured() } });

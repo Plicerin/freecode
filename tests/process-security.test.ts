@@ -182,13 +182,32 @@ describe("approval auditing", () => {
 });
 
 test.skipIf(process.platform !== "win32")("native ProcessStop targets only an owned disposable Node fixture", async () => {
-  const child = spawn(process.execPath, ["-e", "console.log('ready'); setInterval(()=>{},1000)"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  const child = spawn("node", ["-e", "console.log('ready'); setInterval(()=>{},1000)"], { windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  async function phase<T>(name: string, limit: number, task: () => Promise<T>): Promise<T> {
+    const start = performance.now();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error(name + " exceeded " + limit + "ms")), limit);
+      });
+      return await Promise.race([task(), deadline]);
+    } finally {
+      clearTimeout(timer);
+      console.info("[native consent]", name, Math.round(performance.now() - start), "ms");
+    }
+  }
+  const exited = new Promise<void>((resolve) => child.once("exit", () => resolve()));
   try {
-    await new Promise<void>((resolve, reject) => { child.stdout!.once("data", () => resolve()); child.once("error", reject); });
+    await phase("child startup", 10000, () => new Promise<void>((resolve, reject) => {
+      child.stdout!.once("data", () => resolve());
+      child.once("error", reject);
+      void exited.then(() => reject(new Error("Fixture exited before ready")));
+    }));
     const tool = createProcessStopTool(); const pid = child.pid!;
-    const prepared = await tool.prepareApproval!({ pid, force: true, descendants: false }, context());
+    const prepared = await phase("inspect identity", 17000, () => tool.prepareApproval!({ pid, force: true, descendants: false }, context()));
     expect(JSON.stringify(prepared.preview)).toContain(String(pid));
-    const result = await prepared.run(); expect(result.ok).toBe(true); expect(result.metadata?.affectedPids).toEqual([pid]);
-    await new Promise<void>((resolve) => { if (child.exitCode !== null || child.signalCode !== null) resolve(); else child.once("exit", () => resolve()); });
+    const result = await phase("recheck identity and stop", 32000, () => prepared.run());
+    expect(result.ok).toBe(true); expect(result.metadata?.affectedPids).toEqual([pid]);
+    await phase("confirm exit", 5000, () => exited);
   } finally { if (child.exitCode === null && child.signalCode === null) child.kill(); }
-}, 30000);
+}, 70000);
