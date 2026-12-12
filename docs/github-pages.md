@@ -94,3 +94,9 @@ The capture used `node dist/cli.js --provider mock --model mock-1` in an isolate
 Validation: desktop (1440px) and mobile (390px) browser previews loaded the PNG at its original dimensions, preserved the complete image, and showed no horizontal overflow. The capture and caption link to the same full-size asset, and the page retains working local anchors and installation tabs.
 
 The stylesheet URL has a capture-specific cache key so browsers that cached the former illustration styles load the responsive image rules on their next visit. Live HTML and asset checks confirmed the published PNG matches the local SHA-256 (`104331e18b2b00433ec280209d26b5c311c1765982cbe0e1776bb67b5a395d96`).
+
+## v0.1.19 website update — 2026-12-12
+
+The npm and mock install tabs pin 0.1.19, built from [bcf0e1f](https://github.com/Plicerin/freecode/commit/bcf0e1fd7fddd6d94b023b5ef276a966916a1895). The approval section describes exact command reuse and the separate repository trust prompt. The upgrade note explains how revocation affects saved approvals, independent session decisions and running commands.
+
+The screenshot is a fresh, unedited 928 × 848 capture of the globally installed npm CLI (`0.1.19+bcf0e1f`) in the isolated mock project described above. No model prompt was submitted. The hero and full-size links use `site/assets/freecode-terminal-0.1.19.png`. The previous image remains available for existing direct links. The new PNG's SHA-256 is `98673706ea8290dec75e48768731e7b4a6d9dcf8082209572cc401102b94691b`.
