@@ -192,20 +192,48 @@ h1 {
 }
 .hero-terminal {
   margin:0;
-  padding-top:42px;
   min-width:0
 }
 .terminal {
-  background:var(--ink);
-  color:#d2dcc8;
-  box-shadow:12px 14px 0 #dfe4d5;
-  border:1px solid var(--ink);
-  transform:rotate(-1deg)
+  overflow:hidden;
+  border:1px solid #15191c;
+  border-radius:10px;
+  background:#101416;
+  color:#f2f4f6;
+  box-shadow:12px 14px 0 #dfe4d5
+}
+.terminal-titlebar {
+  display:flex;
+  align-items:center;
+  height:42px;
+  padding-left:8px;
+  gap:12px;
+  background:#2b3035;
+  font:13px/1 "Segoe UI",var(--sans);
+  user-select:none
+}
+.terminal-tab {
+  display:flex;
+  align-items:center;
+  align-self:flex-end;
+  gap:9px;
+  width:36%;
+  min-width:104px;
+  padding:0 12px;
+  height:34px;
+  background:#101416;
+  border-radius:7px 7px 0 0
+}
+.terminal-tabs {
+  color:#d0d5d9
+}
+.terminal-controls {
+  margin-left:auto;
+  flex-shrink:0
 }
 .terminal-capture {
   display:block;
-  overflow:hidden;
-  background:#101416
+  cursor:zoom-in
 }
 .terminal-capture img {
   display:block;
@@ -213,8 +241,8 @@ h1 {
   height:auto
 }
 .terminal-capture:focus-visible {
-  outline:3px solid var(--ink);
-  outline-offset:7px
+  outline:2px solid var(--lime);
+  outline-offset:-3px
 }
 .terminal-caption {
   display:flex;
@@ -704,8 +732,15 @@ code {
     width:100%;
     justify-self:end
   }
-  .terminal {
-    transform:rotate(-.6deg)
+  .terminal-titlebar {
+    height:36px;
+    font-size:12px
+  }
+  .terminal-tab {
+    height:30px
+  }
+  .terminal-controls {
+    width:108px
   }
   .terminal-caption {
     font-size:10px
@@ -901,6 +936,12 @@ code {
   }
   .terminal {
     box-shadow:8px 9px 0 #dfe4d5
+  }
+  .terminal-tabs {
+    display:none
+  }
+  .terminal-tab {
+    width:48%
   }
   .terminal-caption {
     font-size:9px;
