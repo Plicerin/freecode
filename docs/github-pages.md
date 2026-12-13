@@ -100,3 +100,9 @@ The stylesheet URL has a capture-specific cache key so browsers that cached the 
 The npm and mock install tabs pin 0.1.19, built from [bcf0e1f](https://github.com/Plicerin/freecode/commit/bcf0e1fd7fddd6d94b023b5ef276a966916a1895). The approval section describes exact command reuse and the separate repository trust prompt. The upgrade note explains how revocation affects saved approvals, independent session decisions and running commands.
 
 The screenshot is a fresh, unedited 928 × 848 capture of the globally installed npm CLI (`0.1.19+bcf0e1f`) in the isolated mock project described above. No model prompt was submitted. The hero and full-size links use `site/assets/freecode-terminal-0.1.19.png`. The previous image remains available for existing direct links. The new PNG's SHA-256 is `98673706ea8290dec75e48768731e7b4a6d9dcf8082209572cc401102b94691b`.
+
+## v0.1.20 website update — 2026-12-12
+
+The npm and mock commands install [0.1.20](https://www.npmjs.com/package/@vrocket/freecode/v/0.1.20), built from [f4ec137](https://github.com/Plicerin/freecode/commit/f4ec137d6541e785c4b637a6613df232f1084e0f). [Release CI](https://github.com/Plicerin/freecode/actions/runs/49032757565) passed all five jobs. The page explains filtered Docker copies, manual patch review, the limits of credential filtering and Windows single-PID inspection.
+
+The 928 × 848 screenshot shows the installed `0.1.20+f4ec137` CLI in the isolated mock project described above. No prompt was submitted. The hero and full-size links use `site/assets/freecode-terminal-0.1.20.png`. The SHA-256 is `f4b964d7231c48f583f5d198bb7a44f489a6c0b0480d32f5c76c2c860de51a6e`. Earlier captures remain available at their original URLs.
