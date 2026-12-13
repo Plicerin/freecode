@@ -217,12 +217,23 @@ h1 {
   align-items:center;
   align-self:flex-end;
   gap:9px;
-  width:36%;
-  min-width:104px;
+  width:41%;
+  min-width:194px;
   padding:0 12px;
   height:34px;
   background:#101416;
   border-radius:7px 7px 0 0
+}
+.terminal-app {
+  white-space:nowrap
+}
+.terminal-app span {
+  color:#89939b;
+  margin-left:5px
+}
+.terminal-provider {
+  color:#95c6ff;
+  font:500 13px/1 var(--mono)
 }
 .terminal-tabs {
   color:#d0d5d9
@@ -233,12 +244,24 @@ h1 {
 }
 .terminal-capture {
   display:block;
+  position:relative;
   cursor:zoom-in
 }
 .terminal-capture img {
   display:block;
   width:100%;
   height:auto
+}
+.terminal-wipe {
+  display:none;
+  position:absolute;
+  inset:0;
+  width:100%;
+  height:100%;
+  pointer-events:none
+}
+.terminal-wipe.is-typing {
+  display:block
 }
 .terminal-capture:focus-visible {
   outline:2px solid var(--lime);
@@ -247,7 +270,8 @@ h1 {
 .terminal-caption {
   display:flex;
   justify-content:space-between;
-  gap:15px;
+  align-items:center;
+  gap:6px 14px;
   color:var(--muted);
   font-size:10px;
   letter-spacing:.5px;
@@ -255,6 +279,23 @@ h1 {
   flex-wrap:wrap
 }
 .terminal-caption a {
+  text-decoration:underline;
+  text-underline-offset:3px
+}
+.terminal-actions {
+  display:flex;
+  align-items:center;
+  gap:16px
+}
+.terminal-actions button {
+  border:0;
+  background:transparent;
+  color:var(--ink);
+  font-weight:600;
+  cursor:pointer;
+  padding:5px 0
+}
+.terminal-actions button:hover {
   text-decoration:underline;
   text-underline-offset:3px
 }
@@ -689,6 +730,14 @@ code {
     gap:25px
   }
 }
+@media(min-width:801px) and (max-width:960px) {
+  .terminal-tabs {
+    display:none
+  }
+  .terminal-controls {
+    width:108px
+  }
+}
 @media(max-width:800px) {
   .wrap {
     width:calc(100% - 48px)
@@ -940,7 +989,19 @@ code {
   .terminal-tabs {
     display:none
   }
+  .terminal:has(.is-typing) .terminal-provider::after {
+    content:"";
+    display:inline-block;
+    width:2px;
+    height:1em;
+    vertical-align:middle;
+    background:currentColor
+  }
+  .terminal-app {
+    display:none
+  }
   .terminal-tab {
+    min-width:122px;
     width:48%
   }
   .terminal-caption {

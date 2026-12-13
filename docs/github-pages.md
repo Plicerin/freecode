@@ -106,3 +106,17 @@ The screenshot is a fresh, unedited 928 × 848 capture of the globally installed
 The npm and mock commands install [0.1.20](https://www.npmjs.com/package/@vrocket/freecode/v/0.1.20), built from [f4ec137](https://github.com/Plicerin/freecode/commit/f4ec137d6541e785c4b637a6613df232f1084e0f). [Release CI](https://github.com/Plicerin/freecode/actions/runs/49032757565) passed all five jobs. The page explains filtered Docker copies, manual patch review, the limits of credential filtering and Windows single-PID inspection.
 
 The 928 × 848 screenshot shows the installed `0.1.20+f4ec137` CLI in the isolated mock project described above. No prompt was submitted. The hero and full-size links use `site/assets/freecode-terminal-0.1.20.png`. The SHA-256 is `f4b964d7231c48f583f5d198bb7a44f489a6c0b0480d32f5c76c2c860de51a6e`. Earlier captures remain available at their original URLs.
+
+## Animated provider preview · 2026-12-13
+
+The hero now cycles through three separate startup captures from `0.1.20+f4ec137`. The installed CLI chose its default model and endpoint for each `--provider` flag. The isolated terminal used placeholder credentials with outbound requests disabled. No user credentials, model prompts or provider responses were involved.
+
+| Provider | Default model | Capture |
+| --- | --- | --- |
+| Anthropic | `claude-sonnet-4-5` | [PNG](../site/assets/freecode-0.1.20-anthropic.png) |
+| OpenAI | `gpt-4o` | [PNG](../site/assets/freecode-0.1.20-openai.png) |
+| Gemini | `gemini-2.5-flash` | [PNG](../site/assets/freecode-0.1.20-gemini.png) |
+
+The title bar and typing effect belong to the website. The animation reveals the original provider text and changes the entire capture between names so the model, endpoint and footer stay together. The preview illustrates separate startup configurations. Clicking the image or View full size opens the current unmodified capture. Pause and Next let visitors inspect each one. Reduced motion starts paused. Without JavaScript, the first image and link remain usable.
+
+For future captures use the same 98 × 32 terminal grid at 1028 × 848 pixels. The provider starts at x=164 with 10-pixel cells. If the layout changes, adjust the SVG mask and cursor in `site/index.html` and `site/script.js` together. Previous static captures remain available at their original URLs.

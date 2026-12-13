@@ -40,3 +40,79 @@ if (navigator.clipboard?.writeText) {
     });
   });
 }
+
+// Each frame is a real CLI startup capture. Reveal the provider's existing
+// 10px character cells in the SVG coordinate system of the 1028 × 848 images.
+async function startProviderPreview() {
+  const figure = document.querySelector('.hero-terminal');
+  const capture = figure.querySelector('.terminal-capture');
+  const frames = [...capture.querySelectorAll('img[data-provider]')];
+  const label = figure.querySelector('.terminal-provider');
+  const wipe = figure.querySelector('.terminal-wipe');
+  const [mask, cursor] = wipe.querySelectorAll('rect');
+  const toggle = figure.querySelector('.preview-toggle');
+  const next = figure.querySelector('.preview-next');
+  const fullSize = figure.querySelector('.terminal-actions a');
+  const motion = matchMedia('(prefers-reduced-motion: reduce)');
+  try {
+    await Promise.all(frames.map(frame => frame.decode()));
+  } catch {
+    return; // Keep the first capture and its full-size link if a frame fails.
+  }
+
+  let index = 0;
+  let paused = motion.matches;
+  let timer;
+  let count = 0;
+  let deleting = false;
+
+  function selectFrame(i) {
+    frames[index].hidden = true;
+    index = i % frames.length;
+    const frame = frames[index];
+    frame.hidden = false;
+    capture.href = fullSize.href = frame.src;
+    capture.setAttribute('aria-label', 'View full-size ' + frame.alt);
+  }
+
+  function render() {
+    const name = frames[index].dataset.provider;
+    label.textContent = name.slice(0, count);
+    const x = 164 + 10 * count;
+    mask.setAttribute('x', x);
+    mask.setAttribute('width', (name.length - count) * 10 + 1);
+    cursor.setAttribute('x', x);
+    wipe.classList.toggle('is-typing', count < name.length);
+  }
+
+  function tick() {
+    if (deleting && count === 0) {
+      selectFrame(index + 1);
+      deleting = false;
+    }
+    count += deleting ? -1 : 1;
+    render();
+    const complete = count === frames[index].dataset.provider.length;
+    if (complete) deleting = true;
+    timer = setTimeout(tick, complete ? 2800 : count === 0 ? 230 : deleting ? 70 : 135);
+  }
+
+  function settle() {
+    clearTimeout(timer);
+    count = frames[index].dataset.provider.length;
+    deleting = true;
+    render();
+    toggle.textContent = paused ? 'Play' : 'Pause';
+    if (!paused && !document.hidden) timer = setTimeout(tick, 2800);
+  }
+
+  toggle.addEventListener('click', () => { paused = !paused; settle(); });
+  next.addEventListener('click', () => { selectFrame(index + 1); settle(); });
+  motion.addEventListener('change', () => { paused = motion.matches; settle(); });
+  document.addEventListener('visibilitychange', settle);
+  toggle.hidden = next.hidden = false;
+  if (paused || document.hidden) settle();
+  else tick();
+}
+
+startProviderPreview();

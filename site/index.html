@@ -17,8 +17,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500;600&family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="./styles.css?v=terminal-window-1">
-  <script src="./script.js" defer></script>
+  <link rel="stylesheet" href="./styles.css?v=provider-preview-1">
+  <script src="./script.js?v=provider-preview-1" defer></script>
   <title>freecode — Your models. Your terminal. Your call.</title>
 </head>
 <body>
@@ -44,7 +44,8 @@
                 <rect x=".5" y="1.5" width="17" height="13" rx="2.5" stroke="#84909b"/>
                 <path d="m4 5 3 3-3 3m5-.5h5" stroke-width="1.5"/>
               </svg>
-              freecode
+              <span class="terminal-app">freecode <span>·</span></span>
+              <span class="terminal-provider">Anthropic</span>
             </span>
             <svg class="terminal-tabs" width="48" height="16" viewBox="0 0 48 16" fill="none" stroke="currentColor" stroke-linecap="round">
               <path d="M2 8h12M8 2v12m25-8 4 4 4-4"/>
@@ -54,11 +55,24 @@
               <path d="M17 8.5h10M61.5 3.5h9v9h-9zM105 3l10 10m0-10-10 10"/>
             </svg>
           </div>
-          <a class="terminal-capture" href="./assets/freecode-terminal-0.1.20.png" aria-label="View full-size screenshot of freecode 0.1.20 startup">
-            <img src="./assets/freecode-terminal-0.1.20.png" width="928" height="848" alt="Actual freecode 0.1.20 startup: the blue owl banner, mock provider and mock-1 model, Ready status, and an empty prompt in sample-project." fetchpriority="high" decoding="async">
+          <a class="terminal-capture" href="./assets/freecode-0.1.20-anthropic.png" aria-label="View full-size Anthropic startup capture">
+            <img data-provider="Anthropic" src="./assets/freecode-0.1.20-anthropic.png" width="1028" height="848" alt="freecode 0.1.20 startup with Anthropic and claude-sonnet-4-5 in sample-project" fetchpriority="high" decoding="async">
+            <img data-provider="OpenAI" src="./assets/freecode-0.1.20-openai.png" width="1028" height="848" alt="freecode 0.1.20 startup with OpenAI and gpt-4o in sample-project" hidden decoding="async">
+            <img data-provider="Gemini" src="./assets/freecode-0.1.20-gemini.png" width="1028" height="848" alt="freecode 0.1.20 startup with Gemini and gemini-2.5-flash in sample-project" hidden decoding="async">
+            <svg class="terminal-wipe" aria-hidden="true" viewBox="0 0 1028 848">
+              <rect x="164" y="424" height="24" width="0" fill="#101416"/>
+              <rect x="164" y="426" height="20" width="9" fill="#a4e986"/>
+            </svg>
           </a>
         </div>
-        <figcaption class="terminal-caption"><span class="mono">01 / ACTUAL TERMINAL CAPTURE</span><span>0.1.20 · mock provider · <a href="./assets/freecode-terminal-0.1.20.png">View full size ↗</a></span></figcaption>
+        <figcaption class="terminal-caption">
+          <span class="mono">0.1.20 / PROVIDER PREVIEW</span>
+          <span class="terminal-actions">
+            <button type="button" class="preview-toggle" hidden>Pause</button>
+            <button type="button" class="preview-next" aria-label="Next provider" hidden>Next →</button>
+            <a href="./assets/freecode-0.1.20-anthropic.png">View full size ↗</a>
+          </span>
+        </figcaption>
       </figure>
     </section>
     <section class="providers" aria-labelledby="providers-title"><div class="wrap provider-inner"><h2 id="providers-title">CHOOSE YOUR ENGINE</h2><p>Anthropic <span>·</span> OpenAI <span>·</span> Gemini <span>·</span> OpenRouter <span>·</span> DeepSeek <span>·</span> NVIDIA NIM</p><p class="local-providers">Local model adapters <span aria-hidden="true">↳</span> <strong>Ollama / LM Studio / llama.cpp</strong></p><p class="provider-caveat">These are implemented adapters, not a guarantee for every model or server. Local use needs a running compatible model server; cloud use needs credentials. Bedrock and Vertex are not implemented.</p></div></section>
