@@ -48,6 +48,7 @@ async function startProviderPreview() {
   const capture = figure.querySelector('.terminal-capture');
   const frames = [...capture.querySelectorAll('img[data-provider]')];
   const label = figure.querySelector('.terminal-provider');
+  const kind = figure.querySelector('.preview-kind');
   const wipe = figure.querySelector('.terminal-wipe');
   const [mask, cursor] = wipe.querySelectorAll('rect');
   const toggle = figure.querySelector('.preview-toggle');
@@ -71,6 +72,7 @@ async function startProviderPreview() {
     index = i % frames.length;
     const frame = frames[index];
     frame.hidden = false;
+    kind.textContent = frame.hasAttribute('data-local') ? 'LOCAL' : 'CLOUD';
     capture.href = fullSize.href = frame.src;
     capture.setAttribute('aria-label', 'View full-size ' + frame.alt);
   }
@@ -78,9 +80,12 @@ async function startProviderPreview() {
   function render() {
     const name = frames[index].dataset.provider;
     label.textContent = name.slice(0, count);
-    const x = 164 + 10 * count;
+    // The title says "LM Studio", but the CLI prints "lmstudio" in eight cells.
+    const shown = label.textContent.replaceAll(' ', '').length;
+    const total = name.replaceAll(' ', '').length;
+    const x = 164 + 10 * shown;
     mask.setAttribute('x', x);
-    mask.setAttribute('width', (name.length - count) * 10 + 1);
+    mask.setAttribute('width', (total - shown) * 10 + 1);
     cursor.setAttribute('x', x);
     wipe.classList.toggle('is-typing', count < name.length);
   }
